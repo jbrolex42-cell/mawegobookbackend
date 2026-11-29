@@ -314,6 +314,7 @@ function buildContentSecurityPolicy() {
 
     'connect-src': [
       "'self'",
+      'https://mawegobookbackend.onrender.com',
       ...parseList(process.env.CSP_CONNECT_SRC)
     ],
 
