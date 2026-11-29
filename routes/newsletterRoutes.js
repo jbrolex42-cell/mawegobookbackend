@@ -14,39 +14,61 @@ const newsletterController = require('../controllers/newsletterController');
 
 const router = express.Router();
 
+/*
+|--------------------------------------------------------------------------
+| Rate Limiters
+|--------------------------------------------------------------------------
+*/
+
 const subscribeLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 5,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: {
+    success: false,
     error: 'Too many subscription attempts. Please try again later.'
   }
 });
 
-// Public newsletter endpoints
+/*
+|--------------------------------------------------------------------------
+| Public Newsletter Routes
+|--------------------------------------------------------------------------
+*/
+
+// Subscribe to newsletter
 router.post(
   '/subscribe',
   subscribeLimiter,
   newsletterController.subscribe
 );
 
+// Verify email subscription
 router.get(
   '/verify',
   newsletterController.verifySubscription
 );
 
+// Display unsubscribe confirmation
 router.get(
   '/unsubscribe',
   newsletterController.showUnsubscribe
 );
 
+// Process unsubscribe request
 router.post(
   '/unsubscribe',
   newsletterController.unsubscribe
 );
 
-// Staff newsletter management
+/*
+|--------------------------------------------------------------------------
+| Staff Newsletter Routes
+|--------------------------------------------------------------------------
+*/
+
+// Get newsletter statistics
 router.get(
   '/admin/stats',
   authenticate,
@@ -54,6 +76,7 @@ router.get(
   newsletterController.getStats
 );
 
+// Get newsletter subscribers
 router.get(
   '/admin/subscribers',
   authenticate,
@@ -61,6 +84,7 @@ router.get(
   newsletterController.getSubscribers
 );
 
+// Get newsletter campaigns
 router.get(
   '/admin/campaigns',
   authenticate,
@@ -68,7 +92,13 @@ router.get(
   newsletterController.getCampaigns
 );
 
-// Manager/owner campaign operations
+/*
+|--------------------------------------------------------------------------
+| Manager / Owner Newsletter Routes
+|--------------------------------------------------------------------------
+*/
+
+// Create a new newsletter campaign
 router.post(
   '/admin/campaigns',
   authenticate,
@@ -76,6 +106,7 @@ router.post(
   newsletterController.createCampaign
 );
 
+// Send an existing newsletter campaign
 router.post(
   '/admin/campaigns/:id/send',
   authenticate,
@@ -83,11 +114,10 @@ router.post(
   newsletterController.sendCampaign
 );
 
-router.post(
-  '/admin/newsletter/send',
-  authenticate,
-  requireManager,
-  newsletterController.sendCampaign
-);
+/*
+|--------------------------------------------------------------------------
+| Export Router
+|--------------------------------------------------------------------------
+*/
 
 module.exports = router;
