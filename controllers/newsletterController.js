@@ -15,9 +15,14 @@ const {
   escapeHtml
 } = require('../services/newsletterEmailService');
 
+// ============================================================
+// CONFIGURATION
+// ============================================================
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const TOKEN_EXPIRY_HOURS = 24;
+const CAMPAIGN_BATCH_SIZE = 10;
 
 const PUBLIC_API_URL = (
   process.env.NEWSLETTER_PUBLIC_API_URL ||
@@ -25,14 +30,16 @@ const PUBLIC_API_URL = (
   'http://localhost:3000/api'
 ).replace(/\/+$/, '');
 
+// ============================================================
+// TOKEN HELPERS
+// ============================================================
+
 const hashToken = (token) =>
   crypto.createHash('sha256').update(token).digest('hex');
 
 const createToken = () =>
   crypto.randomBytes(32).toString('hex');
 
-// Stable unsubscribe token. It can be regenerated for every campaign
-// without storing the original token in plain text.
 const createUnsubscribeToken = (subscriber) => {
   const secret =
     process.env.NEWSLETTER_UNSUBSCRIBE_SECRET ||
@@ -56,6 +63,10 @@ const verificationUrl = (token) =>
 const unsubscribeUrl = (token) =>
   `${PUBLIC_API_URL}/newsletter/unsubscribe?token=${encodeURIComponent(token)}`;
 
+// ============================================================
+// HTML HELPERS
+// ============================================================
+
 const successMessage = (message) => `
   <h2 style="color:#087653;">${escapeHtml(message)}</h2>
   <p>You can close this page.</p>
@@ -78,12 +89,18 @@ const htmlPage = (content) => `
   </html>
 `;
 
+// ============================================================
+// EMAIL HELPERS
+// ============================================================
+
 const sendVerificationEmail = async (subscriber, token) => {
   const url = verificationUrl(token);
 
   const html = newsletterEmailLayout(`
     <h2>Confirm your subscription</h2>
+
     <p>Thank you for joining the Mawego Bookshop newsletter.</p>
+
     <p>Please confirm your email address by clicking the button below.</p>
 
     <p style="text-align:center;margin:30px 0;">
@@ -94,6 +111,7 @@ const sendVerificationEmail = async (subscriber, token) => {
     </p>
 
     <p>If you did not request this subscription, you can ignore this email.</p>
+
     <p>This confirmation link expires in ${TOKEN_EXPIRY_HOURS} hours.</p>
   `);
 
@@ -111,9 +129,16 @@ const sendWelcomeEmail = async (subscriber) => {
 
   const html = newsletterEmailLayout(`
     <h2>Welcome to Mawego Bookshop!</h2>
+
     <p>Your email address has been verified successfully.</p>
-    <p>Thank you for subscribing. We look forward to sharing new arrivals, learning resources and bookshop updates with you.</p>
+
+    <p>
+      Thank you for subscribing. We look forward to sharing new arrivals,
+      learning resources and bookshop updates with you.
+    </p>
+
     <p>Keep discovering. Keep learning!</p>
+
     <p style="margin-top:30px;font-size:12px;color:#64736b;">
       <a href="${url}">Unsubscribe from our newsletter</a>
     </p>
@@ -127,10 +152,14 @@ const sendWelcomeEmail = async (subscriber) => {
   });
 };
 
+// ============================================================
+// SUBSCRIBE
 // POST /api/newsletter/subscribe
+// ============================================================
+
 exports.subscribe = async (req, res) => {
   try {
-    const email = String(req.body.email || '')
+    const email = String(req.body?.email || '')
       .trim()
       .toLowerCase();
 
@@ -145,7 +174,8 @@ exports.subscribe = async (req, res) => {
 
     if (subscriber?.status === 'active') {
       return res.status(200).json({
-        message: 'Thank you. If confirmation is required, please check your email.'
+        message:
+          'Thank you. If confirmation is required, please check your email.'
       });
     }
 
@@ -161,7 +191,10 @@ exports.subscribe = async (req, res) => {
     }
 
     subscriber.status = 'pending';
-    subscriber.verification_token_hash = hashToken(verificationToken);
+
+    subscriber.verification_token_hash =
+      hashToken(verificationToken);
+
     subscriber.verification_expires_at = new Date(
       Date.now() + TOKEN_EXPIRY_HOURS * 60 * 60 * 1000
     );
@@ -175,31 +208,41 @@ exports.subscribe = async (req, res) => {
     await sendVerificationEmail(subscriber, verificationToken);
 
     return res.status(200).json({
-      message: 'Please check your email to confirm your newsletter subscription.'
+      message:
+        'Please check your email to confirm your newsletter subscription.'
     });
+
   } catch (error) {
     if (error.code === 11000) {
       return res.status(200).json({
-        message: 'Thank you. If confirmation is required, please check your email.'
+        message:
+          'Thank you. If confirmation is required, please check your email.'
       });
     }
 
     console.error('[Newsletter] Subscription error:', error);
 
     return res.status(500).json({
-      error: 'Unable to process your subscription right now. Please try again later.'
+      error:
+        'Unable to process your subscription right now. Please try again later.'
     });
   }
 };
 
+// ============================================================
+// VERIFY SUBSCRIPTION
 // GET /api/newsletter/verify?token=...
+// ============================================================
+
 exports.verifySubscription = async (req, res) => {
   try {
     const token = String(req.query.token || '');
 
     if (!/^[a-f0-9]{64}$/i.test(token)) {
       return res.status(400).send(
-        htmlPage('<h2>Invalid verification link</h2><p>Please subscribe again.</p>')
+        htmlPage(
+          '<h2>Invalid verification link</h2><p>Please subscribe again.</p>'
+        )
       );
     }
 
@@ -211,12 +254,15 @@ exports.verifySubscription = async (req, res) => {
 
     if (!subscriber) {
       return res.status(400).send(
-        htmlPage('<h2>Link expired or already used</h2><p>Please subscribe again to receive a new confirmation link.</p>')
+        htmlPage(
+          '<h2>Link expired or already used</h2><p>Please subscribe again to receive a new confirmation link.</p>'
+        )
       );
     }
 
     subscriber.status = 'active';
     subscriber.verified_at = new Date();
+
     subscriber.verification_token_hash = null;
     subscriber.verification_expires_at = null;
 
@@ -225,50 +271,83 @@ exports.verifySubscription = async (req, res) => {
     try {
       await sendWelcomeEmail(subscriber);
     } catch (emailError) {
-      console.error('[Newsletter] Welcome email error:', emailError.message);
+      console.error(
+        '[Newsletter] Welcome email error:',
+        emailError.message
+      );
     }
 
     return res.status(200).send(
       htmlPage(successMessage('Your subscription is confirmed!'))
     );
+
   } catch (error) {
     console.error('[Newsletter] Verification error:', error);
 
     return res.status(500).send(
-      htmlPage('<h2>Something went wrong</h2><p>Please try again later.</p>')
+      htmlPage(
+        '<h2>Something went wrong</h2><p>Please try again later.</p>'
+      )
     );
   }
 };
 
+// ============================================================
+// SHOW UNSUBSCRIBE PAGE
 // GET /api/newsletter/unsubscribe?token=...
-// GET displays a confirmation form. It does not unsubscribe automatically.
-exports.showUnsubscribe = async (req, res) => {
-  const token = String(req.query.token || '');
+// ============================================================
 
-  if (!/^[a-f0-9]{64}$/i.test(token)) {
-    return res.status(400).send(
-      htmlPage('<h2>Invalid unsubscribe link</h2>')
+exports.showUnsubscribe = async (req, res) => {
+  try {
+    const token = String(req.query.token || '');
+
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+      return res.status(400).send(
+        htmlPage('<h2>Invalid unsubscribe link</h2>')
+      );
+    }
+
+    return res.status(200).send(
+      htmlPage(`
+        <h2>Unsubscribe from our newsletter?</h2>
+
+        <p>
+          We are sorry to see you go. Confirm below if you no longer
+          want to receive our emails.
+        </p>
+
+        <form method="POST" action="${PUBLIC_API_URL}/newsletter/unsubscribe">
+          <input
+            type="hidden"
+            name="token"
+            value="${escapeHtml(token)}"
+          >
+
+          <button type="submit"
+            style="background:#087653;color:#fff;border:0;border-radius:7px;padding:13px 24px;cursor:pointer;">
+            Confirm unsubscribe
+          </button>
+        </form>
+      `)
+    );
+
+  } catch (error) {
+    console.error('[Newsletter] Unsubscribe page error:', error);
+
+    return res.status(500).send(
+      htmlPage('<h2>Unable to load unsubscribe page</h2>')
     );
   }
-
-  return res.status(200).send(htmlPage(`
-    <h2>Unsubscribe from our newsletter?</h2>
-    <p>We are sorry to see you go. Confirm below if you no longer want to receive our emails.</p>
-
-    <form method="POST" action="${PUBLIC_API_URL}/newsletter/unsubscribe">
-      <input type="hidden" name="token" value="${escapeHtml(token)}">
-      <button type="submit"
-        style="background:#087653;color:#fff;border:0;border-radius:7px;padding:13px 24px;cursor:pointer;">
-        Confirm unsubscribe
-      </button>
-    </form>
-  `));
 };
 
+// ============================================================
+// UNSUBSCRIBE
 // POST /api/newsletter/unsubscribe
+// ============================================================
+
 exports.unsubscribe = async (req, res) => {
   try {
-    const token = String(req.body.token || '');
+    const token = String(req.body?.token || '');
 
     if (!/^[a-f0-9]{64}$/i.test(token)) {
       return res.status(400).send(
@@ -283,7 +362,11 @@ exports.unsubscribe = async (req, res) => {
 
     if (!subscriber) {
       return res.status(200).send(
-        htmlPage(successMessage('You are already unsubscribed or the link is invalid.'))
+        htmlPage(
+          successMessage(
+            'You are already unsubscribed or the link is invalid.'
+          )
+        )
       );
     }
 
@@ -295,19 +378,31 @@ exports.unsubscribe = async (req, res) => {
     return res.status(200).send(
       htmlPage(successMessage('You have been unsubscribed successfully.'))
     );
+
   } catch (error) {
     console.error('[Newsletter] Unsubscribe error:', error);
 
     return res.status(500).send(
-      htmlPage('<h2>Unable to unsubscribe</h2><p>Please try again later.</p>')
+      htmlPage(
+        '<h2>Unable to unsubscribe</h2><p>Please try again later.</p>'
+      )
     );
   }
 };
 
+// ============================================================
+// NEWSLETTER STATISTICS
 // GET /api/newsletter/admin/stats
+// ============================================================
+
 exports.getStats = async (req, res) => {
   try {
-    const [active, pending, unsubscribed, campaigns] = await Promise.all([
+    const [
+      active,
+      pending,
+      unsubscribed,
+      campaigns
+    ] = await Promise.all([
       NewsletterSubscriber.countDocuments({ status: 'active' }),
       NewsletterSubscriber.countDocuments({ status: 'pending' }),
       NewsletterSubscriber.countDocuments({ status: 'unsubscribed' }),
@@ -323,6 +418,7 @@ exports.getStats = async (req, res) => {
       },
       campaigns
     });
+
   } catch (error) {
     console.error('[Newsletter] Stats error:', error);
 
@@ -332,11 +428,23 @@ exports.getStats = async (req, res) => {
   }
 };
 
+// ============================================================
+// GET SUBSCRIBERS
 // GET /api/newsletter/admin/subscribers
+// ============================================================
+
 exports.getSubscribers = async (req, res) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    const page = Math.max(
+      1,
+      parseInt(req.query.page, 10) || 1
+    );
+
+    const limit = Math.min(
+      100,
+      Math.max(1, parseInt(req.query.limit, 10) || 20)
+    );
+
     const status = String(req.query.status || '').trim();
     const search = String(req.query.search || '').trim();
 
@@ -347,12 +455,22 @@ exports.getSubscribers = async (req, res) => {
     }
 
     if (search) {
-      filter.email = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+      const escapedSearch = search.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        '\\$&'
+      );
+
+      filter.email = {
+        $regex: escapedSearch,
+        $options: 'i'
+      };
     }
 
     const [subscribers, total] = await Promise.all([
       NewsletterSubscriber.find(filter)
-        .select('email status source consent_at verified_at unsubscribed_at created_at')
+        .select(
+          'email status source consent_at verified_at unsubscribed_at created_at'
+        )
         .sort({ created_at: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -370,6 +488,7 @@ exports.getSubscribers = async (req, res) => {
         pages: Math.ceil(total / limit)
       }
     });
+
   } catch (error) {
     console.error('[Newsletter] Subscriber listing error:', error);
 
@@ -379,12 +498,16 @@ exports.getSubscribers = async (req, res) => {
   }
 };
 
+// ============================================================
+// CREATE CAMPAIGN
 // POST /api/newsletter/admin/campaigns
+// ============================================================
+
 exports.createCampaign = async (req, res) => {
   try {
-    const subject = String(req.body.subject || '').trim();
-    const previewText = String(req.body.preview_text || '').trim();
-    const content = String(req.body.content || '').trim();
+    const subject = String(req.body?.subject || '').trim();
+    const previewText = String(req.body?.preview_text || '').trim();
+    const content = String(req.body?.content || '').trim();
 
     if (!subject || subject.length > 200) {
       return res.status(400).json({
@@ -394,7 +517,8 @@ exports.createCampaign = async (req, res) => {
 
     if (!content || content.length > 50000) {
       return res.status(400).json({
-        error: 'Campaign content is required and must not exceed 50,000 characters.'
+        error:
+          'Campaign content is required and must not exceed 50,000 characters.'
       });
     }
 
@@ -416,6 +540,7 @@ exports.createCampaign = async (req, res) => {
       message: 'Newsletter campaign saved as a draft.',
       campaign
     });
+
   } catch (error) {
     console.error('[Newsletter] Campaign creation error:', error);
 
@@ -425,11 +550,22 @@ exports.createCampaign = async (req, res) => {
   }
 };
 
+// ============================================================
+// GET CAMPAIGNS
 // GET /api/newsletter/admin/campaigns
+// ============================================================
+
 exports.getCampaigns = async (req, res) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    const page = Math.max(
+      1,
+      parseInt(req.query.page, 10) || 1
+    );
+
+    const limit = Math.min(
+      100,
+      Math.max(1, parseInt(req.query.limit, 10) || 20)
+    );
 
     const [campaigns, total] = await Promise.all([
       NewsletterCampaign.find()
@@ -450,6 +586,7 @@ exports.getCampaigns = async (req, res) => {
         pages: Math.ceil(total / limit)
       }
     });
+
   } catch (error) {
     console.error('[Newsletter] Campaign listing error:', error);
 
@@ -459,56 +596,101 @@ exports.getCampaigns = async (req, res) => {
   }
 };
 
-// POST /api/newsletter/admin/campaigns/:id/send
+// ============================================================
+// SEND CAMPAIGN
+// POST /api/admin/campaigns/:id/send
+// ============================================================
+
 exports.sendCampaign = async (req, res) => {
   let campaign;
 
   try {
+    // 1. Validate campaign ID
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({
         error: 'Invalid campaign ID.'
       });
     }
 
-    campaign = await NewsletterCampaign.findById(req.params.id);
+    // 2. Atomically claim the draft campaign.
+    // Prevents simultaneous requests from sending the same campaign.
+    campaign = await NewsletterCampaign.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        status: 'draft'
+      },
+      {
+        $set: {
+          status: 'sending',
+          started_at: new Date(),
+          recipient_count: 0,
+          sent_count: 0,
+          failed_count: 0,
+          failure_reason: ''
+        }
+      },
+      {
+        new: true,
+        runValidators: true
+      }
+    );
 
     if (!campaign) {
-      return res.status(404).json({
-        error: 'Campaign not found.'
-      });
-    }
+      const existingCampaign = await NewsletterCampaign.findById(
+        req.params.id
+      );
 
-    if (campaign.status !== 'draft') {
+      if (!existingCampaign) {
+        return res.status(404).json({
+          error: 'Campaign not found.'
+        });
+      }
+
       return res.status(409).json({
         error: 'Only draft campaigns can be sent.'
       });
     }
 
+    // 3. Retrieve confirmed active subscribers.
     const subscribers = await NewsletterSubscriber.find({
       status: 'active'
     }).select('email status');
 
+    // 4. Stop if no active subscribers exist.
     if (!subscribers.length) {
+      campaign.status = 'failed';
+
+      campaign.failure_reason =
+        'There are no active subscribers to receive this campaign.';
+
+      campaign.completed_at = new Date();
+
+      await campaign.save();
+
       return res.status(400).json({
         error: 'There are no active subscribers to receive this campaign.'
       });
     }
 
-    campaign.status = 'sending';
+    // 5. Record total recipients.
     campaign.recipient_count = subscribers.length;
-    campaign.sent_count = 0;
-    campaign.failed_count = 0;
-    campaign.started_at = new Date();
-    campaign.failure_reason = '';
 
     await campaign.save();
 
-    // Process in small batches to avoid overwhelming the email provider.
-    const batchSize = 10;
-    const safeContent = escapeHtml(campaign.content).replace(/\n/g, '<br>');
+    // 6. Prepare campaign content.
+    const safeContent = escapeHtml(campaign.content)
+      .replace(/\r\n|\r|\n/g, '<br>');
 
-    for (let i = 0; i < subscribers.length; i += batchSize) {
-      const batch = subscribers.slice(i, i + batchSize);
+    // 7. Process subscribers in batches.
+    for (
+      let i = 0;
+      i < subscribers.length;
+      i += CAMPAIGN_BATCH_SIZE
+    ) {
+      const batch = subscribers.slice(
+        i,
+        i + CAMPAIGN_BATCH_SIZE
+      );
 
       const results = await Promise.allSettled(
         batch.map(async (subscriber) => {
@@ -516,17 +698,24 @@ exports.sendCampaign = async (req, res) => {
           const url = unsubscribeUrl(token);
 
           const html = newsletterEmailLayout(`
-            ${campaign.preview_text
-              ? `<p style="color:#64736b;">${escapeHtml(campaign.preview_text)}</p>`
-              : ''
+            ${
+              campaign.preview_text
+                ? `<p style="color:#64736b;">${escapeHtml(campaign.preview_text)}</p>`
+                : ''
             }
+
             <h2>${escapeHtml(campaign.subject)}</h2>
-            <div style="line-height:1.8;">${safeContent}</div>
+
+            <div style="line-height:1.8;">
+              ${safeContent}
+            </div>
 
             <hr style="margin:30px 0;border:0;border-top:1px solid #e5eae7;">
 
             <p style="font-size:12px;color:#64736b;">
-              You are receiving this email because you subscribed to Mawego Bookshop.
+              You are receiving this email because you subscribed
+              to Mawego Bookshop.
+
               <a href="${url}">Unsubscribe</a>
             </p>
           `);
@@ -542,6 +731,7 @@ exports.sendCampaign = async (req, res) => {
         })
       );
 
+      // 8. Update delivery statistics.
       for (const result of results) {
         if (result.status === 'fulfilled') {
           campaign.sent_count += 1;
@@ -550,26 +740,38 @@ exports.sendCampaign = async (req, res) => {
 
           console.error(
             '[Newsletter] Campaign delivery failure:',
-            result.reason?.message
+            result.reason?.message || result.reason
           );
         }
       }
 
+      // 9. Persist progress after every batch.
       campaign.last_batch_at = new Date();
+
       await campaign.save();
     }
 
+    // 10. Mark campaign as completed.
     campaign.status = 'sent';
     campaign.completed_at = new Date();
 
     if (campaign.failed_count > 0) {
       campaign.failure_reason =
         `${campaign.failed_count} email(s) could not be delivered.`;
+    } else {
+      campaign.failure_reason = '';
     }
 
     await campaign.save();
 
-    return res.json({
+    console.info('[Newsletter] Campaign completed:', {
+      campaignId: campaign._id,
+      recipients: campaign.recipient_count,
+      sent: campaign.sent_count,
+      failed: campaign.failed_count
+    });
+
+    return res.status(200).json({
       message: 'Campaign sending process completed.',
       campaign: {
         id: campaign._id,
@@ -579,21 +781,45 @@ exports.sendCampaign = async (req, res) => {
         failed_count: campaign.failed_count
       }
     });
+
   } catch (error) {
-    console.error('[Newsletter] Campaign sending error:', error);
+    // 11. Log the original campaign error.
+    console.error('[Newsletter] Campaign sending error:', {
+      campaignId: campaign?._id || req.params.id,
+      name: error.name,
+      message: error.message,
+      stack: error.stack
+    });
 
+    // 12. Attempt to persist campaign failure.
     if (campaign) {
-      campaign.status = 'failed';
-      campaign.failure_reason = String(error.message || 'Campaign sending failed').slice(0, 2000);
-      campaign.completed_at = new Date();
+      try {
+        campaign.status = 'failed';
 
-      await campaign.save().catch((saveError) => {
-        console.error('[Newsletter] Could not save campaign failure:', saveError);
-      });
+        campaign.failure_reason = String(
+          error.message || 'Campaign sending failed'
+        ).slice(0, 2000);
+
+        campaign.completed_at = new Date();
+
+        await campaign.save();
+
+      } catch (saveError) {
+        console.error(
+          '[Newsletter] Could not save campaign failure:',
+          {
+            campaignId: campaign._id,
+            name: saveError.name,
+            message: saveError.message,
+            stack: saveError.stack
+          }
+        );
+      }
     }
 
     return res.status(500).json({
-      error: 'Campaign sending failed. Check the campaign record and server logs.'
+      error:
+        'Campaign sending failed. Check the campaign record and server logs.'
     });
   }
 };

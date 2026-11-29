@@ -83,4 +83,11 @@ router.post(
   newsletterController.sendCampaign
 );
 
+router.post(
+  '/admin/newsletter/send',
+  authenticate,
+  requireManager,
+  newsletterController.sendCampaign
+);
+
 module.exports = router;
