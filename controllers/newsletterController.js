@@ -6,13 +6,13 @@ const mongoose = require('mongoose');
 
 const {
   NewsletterSubscriber,
-  NewsletterCampaign
+  NewsletterCampaign,
 } = require('../models');
 
 const {
   sendNewsletterEmail,
   newsletterEmailLayout,
-  escapeHtml
+  escapeHtml,
 } = require('../services/newsletterEmailService');
 
 // ============================================================
@@ -30,6 +30,10 @@ const PUBLIC_API_URL = (
   'http://localhost:3000/api'
 ).replace(/\/+$/, '');
 
+const UNSUBSCRIBE_SECRET =
+  process.env.NEWSLETTER_UNSUBSCRIBE_SECRET ||
+  process.env.JWT_SECRET;
+
 // ============================================================
 // TOKEN HELPERS
 // ============================================================
@@ -40,19 +44,22 @@ const hashToken = (token) =>
 const createToken = () =>
   crypto.randomBytes(32).toString('hex');
 
-const createUnsubscribeToken = (subscriber) => {
-  const secret =
-    process.env.NEWSLETTER_UNSUBSCRIBE_SECRET ||
-    process.env.JWT_SECRET;
-
-  if (!secret || secret.length < 32) {
+const validateUnsubscribeSecret = () => {
+  if (
+    !UNSUBSCRIBE_SECRET ||
+    UNSUBSCRIBE_SECRET.length < 32
+  ) {
     throw new Error(
       'Configure NEWSLETTER_UNSUBSCRIBE_SECRET with at least 32 characters.'
     );
   }
+};
+
+const createUnsubscribeToken = (subscriber) => {
+  validateUnsubscribeSecret();
 
   return crypto
-    .createHmac('sha256', secret)
+    .createHmac('sha256', UNSUBSCRIBE_SECRET)
     .update(`${subscriber._id}:${subscriber.email}`)
     .digest('hex');
 };
@@ -115,11 +122,11 @@ const sendVerificationEmail = async (subscriber, token) => {
     <p>This confirmation link expires in ${TOKEN_EXPIRY_HOURS} hours.</p>
   `);
 
-  await sendNewsletterEmail({
+  return sendNewsletterEmail({
     to: subscriber.email,
     subject: 'Confirm your Mawego Bookshop newsletter subscription',
     html,
-    text: `Confirm your subscription: ${url}`
+    text: `Confirm your subscription: ${url}`,
   });
 };
 
@@ -144,11 +151,11 @@ const sendWelcomeEmail = async (subscriber) => {
     </p>
   `);
 
-  await sendNewsletterEmail({
+  return sendNewsletterEmail({
     to: subscriber.email,
     subject: 'Welcome to Mawego Bookshop',
     html,
-    text: `Welcome to Mawego Bookshop! Unsubscribe: ${url}`
+    text: `Welcome to Mawego Bookshop! Unsubscribe: ${url}`,
   });
 };
 
@@ -165,7 +172,7 @@ exports.subscribe = async (req, res) => {
 
     if (!EMAIL_PATTERN.test(email) || email.length > 254) {
       return res.status(400).json({
-        error: 'Please provide a valid email address.'
+        error: 'Please provide a valid email address.',
       });
     }
 
@@ -175,7 +182,7 @@ exports.subscribe = async (req, res) => {
     if (subscriber?.status === 'active') {
       return res.status(200).json({
         message:
-          'Thank you. If confirmation is required, please check your email.'
+          'Thank you. If confirmation is required, please check your email.',
       });
     }
 
@@ -186,7 +193,7 @@ exports.subscribe = async (req, res) => {
         email,
         status: 'pending',
         source: 'website',
-        consent_at: new Date()
+        consent_at: new Date(),
       });
     }
 
@@ -209,22 +216,24 @@ exports.subscribe = async (req, res) => {
 
     return res.status(200).json({
       message:
-        'Please check your email to confirm your newsletter subscription.'
+        'Please check your email to confirm your newsletter subscription.',
     });
-
   } catch (error) {
     if (error.code === 11000) {
       return res.status(200).json({
         message:
-          'Thank you. If confirmation is required, please check your email.'
+          'Thank you. If confirmation is required, please check your email.',
       });
     }
 
-    console.error('[Newsletter] Subscription error:', error);
+    console.error('[Newsletter] Subscription error:', {
+      name: error.name,
+      message: error.message,
+    });
 
     return res.status(500).json({
       error:
-        'Unable to process your subscription right now. Please try again later.'
+        'Unable to process your subscription right now. Please try again later.',
     });
   }
 };
@@ -249,7 +258,7 @@ exports.verifySubscription = async (req, res) => {
     const subscriber = await NewsletterSubscriber.findOne({
       verification_token_hash: hashToken(token),
       verification_expires_at: { $gt: new Date() },
-      status: 'pending'
+      status: 'pending',
     }).select('+verification_token_hash +unsubscribe_token_hash');
 
     if (!subscriber) {
@@ -262,7 +271,6 @@ exports.verifySubscription = async (req, res) => {
 
     subscriber.status = 'active';
     subscriber.verified_at = new Date();
-
     subscriber.verification_token_hash = null;
     subscriber.verification_expires_at = null;
 
@@ -271,18 +279,19 @@ exports.verifySubscription = async (req, res) => {
     try {
       await sendWelcomeEmail(subscriber);
     } catch (emailError) {
-      console.error(
-        '[Newsletter] Welcome email error:',
-        emailError.message
-      );
+      console.error('[Newsletter] Welcome email error:', {
+        message: emailError.message,
+      });
     }
 
     return res.status(200).send(
       htmlPage(successMessage('Your subscription is confirmed!'))
     );
-
   } catch (error) {
-    console.error('[Newsletter] Verification error:', error);
+    console.error('[Newsletter] Verification error:', {
+      name: error.name,
+      message: error.message,
+    });
 
     return res.status(500).send(
       htmlPage(
@@ -330,9 +339,10 @@ exports.showUnsubscribe = async (req, res) => {
         </form>
       `)
     );
-
   } catch (error) {
-    console.error('[Newsletter] Unsubscribe page error:', error);
+    console.error('[Newsletter] Unsubscribe page error:', {
+      message: error.message,
+    });
 
     return res.status(500).send(
       htmlPage('<h2>Unable to load unsubscribe page</h2>')
@@ -357,7 +367,7 @@ exports.unsubscribe = async (req, res) => {
 
     const subscriber = await NewsletterSubscriber.findOne({
       unsubscribe_token_hash: hashToken(token),
-      status: 'active'
+      status: 'active',
     }).select('+unsubscribe_token_hash');
 
     if (!subscriber) {
@@ -378,9 +388,11 @@ exports.unsubscribe = async (req, res) => {
     return res.status(200).send(
       htmlPage(successMessage('You have been unsubscribed successfully.'))
     );
-
   } catch (error) {
-    console.error('[Newsletter] Unsubscribe error:', error);
+    console.error('[Newsletter] Unsubscribe error:', {
+      name: error.name,
+      message: error.message,
+    });
 
     return res.status(500).send(
       htmlPage(
@@ -401,12 +413,12 @@ exports.getStats = async (req, res) => {
       active,
       pending,
       unsubscribed,
-      campaigns
+      campaigns,
     ] = await Promise.all([
       NewsletterSubscriber.countDocuments({ status: 'active' }),
       NewsletterSubscriber.countDocuments({ status: 'pending' }),
       NewsletterSubscriber.countDocuments({ status: 'unsubscribed' }),
-      NewsletterCampaign.countDocuments()
+      NewsletterCampaign.countDocuments(),
     ]);
 
     return res.json({
@@ -414,16 +426,18 @@ exports.getStats = async (req, res) => {
         active,
         pending,
         unsubscribed,
-        total: active + pending + unsubscribed
+        total: active + pending + unsubscribed,
       },
-      campaigns
+      campaigns,
+    });
+  } catch (error) {
+    console.error('[Newsletter] Stats error:', {
+      name: error.name,
+      message: error.message,
     });
 
-  } catch (error) {
-    console.error('[Newsletter] Stats error:', error);
-
     return res.status(500).json({
-      error: 'Unable to load newsletter statistics.'
+      error: 'Unable to load newsletter statistics.',
     });
   }
 };
@@ -462,7 +476,7 @@ exports.getSubscribers = async (req, res) => {
 
       filter.email = {
         $regex: escapedSearch,
-        $options: 'i'
+        $options: 'i',
       };
     }
 
@@ -476,7 +490,7 @@ exports.getSubscribers = async (req, res) => {
         .limit(limit)
         .lean(),
 
-      NewsletterSubscriber.countDocuments(filter)
+      NewsletterSubscriber.countDocuments(filter),
     ]);
 
     return res.json({
@@ -485,15 +499,17 @@ exports.getSubscribers = async (req, res) => {
         page,
         limit,
         total,
-        pages: Math.ceil(total / limit)
-      }
+        pages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    console.error('[Newsletter] Subscriber listing error:', {
+      name: error.name,
+      message: error.message,
     });
 
-  } catch (error) {
-    console.error('[Newsletter] Subscriber listing error:', error);
-
     return res.status(500).json({
-      error: 'Unable to load subscribers.'
+      error: 'Unable to load subscribers.',
     });
   }
 };
@@ -511,20 +527,20 @@ exports.createCampaign = async (req, res) => {
 
     if (!subject || subject.length > 200) {
       return res.status(400).json({
-        error: 'A subject between 1 and 200 characters is required.'
+        error: 'A subject between 1 and 200 characters is required.',
       });
     }
 
     if (!content || content.length > 50000) {
       return res.status(400).json({
         error:
-          'Campaign content is required and must not exceed 50,000 characters.'
+          'Campaign content is required and must not exceed 50,000 characters.',
       });
     }
 
     if (previewText.length > 250) {
       return res.status(400).json({
-        error: 'Preview text cannot exceed 250 characters.'
+        error: 'Preview text cannot exceed 250 characters.',
       });
     }
 
@@ -533,19 +549,21 @@ exports.createCampaign = async (req, res) => {
       preview_text: previewText,
       content,
       status: 'draft',
-      created_by: req.user.id
+      created_by: req.user.id,
     });
 
     return res.status(201).json({
       message: 'Newsletter campaign saved as a draft.',
-      campaign
+      campaign,
+    });
+  } catch (error) {
+    console.error('[Newsletter] Campaign creation error:', {
+      name: error.name,
+      message: error.message,
     });
 
-  } catch (error) {
-    console.error('[Newsletter] Campaign creation error:', error);
-
     return res.status(500).json({
-      error: 'Unable to create campaign.'
+      error: 'Unable to create campaign.',
     });
   }
 };
@@ -574,7 +592,7 @@ exports.getCampaigns = async (req, res) => {
         .limit(limit)
         .lean(),
 
-      NewsletterCampaign.countDocuments()
+      NewsletterCampaign.countDocuments(),
     ]);
 
     return res.json({
@@ -583,15 +601,17 @@ exports.getCampaigns = async (req, res) => {
         page,
         limit,
         total,
-        pages: Math.ceil(total / limit)
-      }
+        pages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    console.error('[Newsletter] Campaign listing error:', {
+      name: error.name,
+      message: error.message,
     });
 
-  } catch (error) {
-    console.error('[Newsletter] Campaign listing error:', error);
-
     return res.status(500).json({
-      error: 'Unable to load campaigns.'
+      error: 'Unable to load campaigns.',
     });
   }
 };
@@ -602,22 +622,24 @@ exports.getCampaigns = async (req, res) => {
 // ============================================================
 
 exports.sendCampaign = async (req, res) => {
-  let campaign;
+  let campaign = null;
 
   try {
-    // 1. Validate campaign ID
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    const campaignId = req.params.id;
+
+    // 1. Validate campaign ID.
+    if (!mongoose.isValidObjectId(campaignId)) {
       return res.status(400).json({
-        error: 'Invalid campaign ID.'
+        error: 'Invalid campaign ID.',
       });
     }
 
     // 2. Atomically claim the draft campaign.
-    // Prevents simultaneous requests from sending the same campaign.
+    // Prevents two requests from sending the same campaign.
     campaign = await NewsletterCampaign.findOneAndUpdate(
       {
-        _id: req.params.id,
-        status: 'draft'
+        _id: campaignId,
+        status: 'draft',
       },
       {
         $set: {
@@ -626,62 +648,59 @@ exports.sendCampaign = async (req, res) => {
           recipient_count: 0,
           sent_count: 0,
           failed_count: 0,
-          failure_reason: ''
-        }
+          failure_reason: '',
+        },
       },
       {
         new: true,
-        runValidators: true
+        runValidators: true,
       }
     );
 
     if (!campaign) {
-      const existingCampaign = await NewsletterCampaign.findById(
-        req.params.id
-      );
+      const existingCampaign =
+        await NewsletterCampaign.findById(campaignId);
 
       if (!existingCampaign) {
         return res.status(404).json({
-          error: 'Campaign not found.'
+          error: 'Campaign not found.',
         });
       }
 
       return res.status(409).json({
-        error: 'Only draft campaigns can be sent.'
+        error: 'Only draft campaigns can be sent.',
       });
     }
 
-    // 3. Retrieve confirmed active subscribers.
+    // 3. Get confirmed active subscribers.
     const subscribers = await NewsletterSubscriber.find({
-      status: 'active'
+      status: 'active',
     }).select('email status');
 
-    // 4. Stop if no active subscribers exist.
+    // 4. Stop if there are no active subscribers.
     if (!subscribers.length) {
       campaign.status = 'failed';
-
       campaign.failure_reason =
         'There are no active subscribers to receive this campaign.';
-
       campaign.completed_at = new Date();
 
       await campaign.save();
 
       return res.status(400).json({
-        error: 'There are no active subscribers to receive this campaign.'
+        error: 'There are no active subscribers to receive this campaign.',
       });
     }
 
-    // 5. Record total recipients.
+    // 5. Save recipient count.
     campaign.recipient_count = subscribers.length;
-
     await campaign.save();
 
     // 6. Prepare campaign content.
-    const safeContent = escapeHtml(campaign.content)
-      .replace(/\r\n|\r|\n/g, '<br>');
+    const safeContent = escapeHtml(
+      String(campaign.content || '')
+    ).replace(/\r\n|\r|\n/g, '<br>');
 
-    // 7. Process subscribers in batches.
+    // 7. Send emails in batches.
     for (
       let i = 0;
       i < subscribers.length;
@@ -697,12 +716,12 @@ exports.sendCampaign = async (req, res) => {
           const token = createUnsubscribeToken(subscriber);
           const url = unsubscribeUrl(token);
 
+          const previewHtml = campaign.preview_text
+            ? `<p style="color:#64736b;">${escapeHtml(campaign.preview_text)}</p>`
+            : '';
+
           const html = newsletterEmailLayout(`
-            ${
-              campaign.preview_text
-                ? `<p style="color:#64736b;">${escapeHtml(campaign.preview_text)}</p>`
-                : ''
-            }
+            ${previewHtml}
 
             <h2>${escapeHtml(campaign.subject)}</h2>
 
@@ -724,14 +743,14 @@ exports.sendCampaign = async (req, res) => {
             to: subscriber.email,
             subject: campaign.subject,
             html,
-            text: `${campaign.content}\n\nUnsubscribe: ${url}`
+            text: `${campaign.content}\n\nUnsubscribe: ${url}`,
           });
 
           return subscriber._id;
         })
       );
 
-      // 8. Update delivery statistics.
+      // 8. Update delivery counts.
       for (const result of results) {
         if (result.status === 'fulfilled') {
           campaign.sent_count += 1;
@@ -745,22 +764,21 @@ exports.sendCampaign = async (req, res) => {
         }
       }
 
-      // 9. Persist progress after every batch.
+      // 9. Save progress after each batch.
       campaign.last_batch_at = new Date();
-
       await campaign.save();
     }
 
-    // 10. Mark campaign as completed.
-    campaign.status = 'sent';
+    // 10. Final campaign status.
+    campaign.status =
+      campaign.failed_count === 0 ? 'sent' : 'failed';
+
     campaign.completed_at = new Date();
 
-    if (campaign.failed_count > 0) {
-      campaign.failure_reason =
-        `${campaign.failed_count} email(s) could not be delivered.`;
-    } else {
-      campaign.failure_reason = '';
-    }
+    campaign.failure_reason =
+      campaign.failed_count > 0
+        ? `${campaign.failed_count} email(s) could not be delivered.`
+        : '';
 
     await campaign.save();
 
@@ -768,7 +786,8 @@ exports.sendCampaign = async (req, res) => {
       campaignId: campaign._id,
       recipients: campaign.recipient_count,
       sent: campaign.sent_count,
-      failed: campaign.failed_count
+      failed: campaign.failed_count,
+      status: campaign.status,
     });
 
     return res.status(200).json({
@@ -778,20 +797,18 @@ exports.sendCampaign = async (req, res) => {
         status: campaign.status,
         recipient_count: campaign.recipient_count,
         sent_count: campaign.sent_count,
-        failed_count: campaign.failed_count
-      }
+        failed_count: campaign.failed_count,
+      },
     });
-
   } catch (error) {
-    // 11. Log the original campaign error.
     console.error('[Newsletter] Campaign sending error:', {
       campaignId: campaign?._id || req.params.id,
       name: error.name,
       message: error.message,
-      stack: error.stack
+      stack: error.stack,
     });
 
-    // 12. Attempt to persist campaign failure.
+    // 11. Attempt to save campaign failure.
     if (campaign) {
       try {
         campaign.status = 'failed';
@@ -803,7 +820,6 @@ exports.sendCampaign = async (req, res) => {
         campaign.completed_at = new Date();
 
         await campaign.save();
-
       } catch (saveError) {
         console.error(
           '[Newsletter] Could not save campaign failure:',
@@ -811,7 +827,6 @@ exports.sendCampaign = async (req, res) => {
             campaignId: campaign._id,
             name: saveError.name,
             message: saveError.message,
-            stack: saveError.stack
           }
         );
       }
@@ -819,7 +834,7 @@ exports.sendCampaign = async (req, res) => {
 
     return res.status(500).json({
       error:
-        'Campaign sending failed. Check the campaign record and server logs.'
+        'Campaign sending failed. Check the campaign record and server logs.',
     });
   }
 };

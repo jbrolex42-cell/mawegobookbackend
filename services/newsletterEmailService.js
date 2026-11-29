@@ -9,13 +9,14 @@ const escapeHtml = (value = '') =>
     '<': '&lt;',
     '>': '&gt;',
     '"': '&quot;',
-    "'": '&#39;'
+    "'": '&#39;',
   })[char]);
 
 async function sendNewsletterEmail({ to, subject, html, text }) {
   const apiKey = process.env.BREVO_API_KEY;
   const senderEmail = process.env.NEWSLETTER_FROM_EMAIL;
-  const senderName = process.env.NEWSLETTER_FROM_NAME || 'Mawego Bookshop';
+  const senderName =
+    process.env.NEWSLETTER_FROM_NAME || 'Mawego Bookshop';
 
   if (!apiKey) {
     throw new Error('BREVO_API_KEY is not configured.');
@@ -26,38 +27,52 @@ async function sendNewsletterEmail({ to, subject, html, text }) {
   }
 
   if (!to || !subject || !html) {
-    throw new Error('Recipient, subject and email content are required.');
+    throw new Error(
+      'Recipient, subject and email content are required.'
+    );
   }
 
   const response = await fetch(BREVO_API_URL, {
     method: 'POST',
     headers: {
-      'accept': 'application/json',
+      accept: 'application/json',
       'api-key': apiKey,
-      'content-type': 'application/json'
+      'content-type': 'application/json',
     },
     body: JSON.stringify({
       sender: {
         name: senderName,
-        email: senderEmail
+        email: senderEmail,
       },
       to: [{ email: to }],
       subject,
       htmlContent: html,
-      textContent: text || ''
-    })
+      textContent: text || '',
+    }),
   });
 
-  const result = await response.json().catch(() => ({}));
+  const responseText = await response.text();
+
+  let result = {};
+
+  if (responseText) {
+    try {
+      result = JSON.parse(responseText);
+    } catch {
+      result = { message: responseText };
+    }
+  }
 
   if (!response.ok) {
     console.error('[Newsletter] Brevo email error:', {
       status: response.status,
-      message: result.message || result.code || 'Email delivery failed'
+      message: result.message || result.code || 'Email delivery failed',
     });
 
     throw new Error(
-      result.message || 'The email provider could not send the message.'
+      result.message ||
+      result.code ||
+      `Brevo request failed with status ${response.status}.`
     );
   }
 
@@ -96,5 +111,5 @@ function newsletterEmailLayout(content) {
 module.exports = {
   sendNewsletterEmail,
   newsletterEmailLayout,
-  escapeHtml
+  escapeHtml,
 };
