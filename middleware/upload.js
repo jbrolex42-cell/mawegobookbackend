@@ -185,6 +185,27 @@ async function removeLocalUpload(filename) {
   }
 }
 
+async function removeCloudinaryUpload(publicId) {
+  if (!publicId) return;
+
+  const cloudinary = getCloudinary();
+
+  if (!cloudinary) {
+    throw new Error('Cloudinary is not configured');
+  }
+
+  const result = await cloudinary.uploader.destroy(publicId, {
+    resource_type: 'image',
+    invalidate: true
+  });
+
+  if (result?.result === 'error') {
+    throw new Error('Cloudinary could not remove the previous image');
+  }
+
+  return result;
+}
+
 async function resolveImageUrl(req, res, next) {
   if (!req.file) {
     return next();
@@ -260,6 +281,7 @@ module.exports = {
   getCloudinary,
   uploadToCloudinary,
   removeLocalUpload,
+  removeCloudinaryUpload,
   handleUploadError,
   UPLOAD_DIR,
   MAX_FILE_SIZE

@@ -234,6 +234,7 @@ const getPublicUser = (user, includePermissions = true) => {
     id: String(user._id),
     email: user.email,
     full_name: user.full_name,
+    profile_image_url: user.profile_image_url || null,
     role: normalizeRole(user.role)
   };
 
@@ -669,7 +670,7 @@ async function loadAuthenticatedUser(payload) {
   }
 
   const user = await User.findById(payload.id)
-    .select('_id email full_name role permissions is_active tokens_valid_after')
+    .select('_id email full_name profile_image_url role permissions is_active tokens_valid_after')
     .lean();
 
   if (!user || user.is_active !== true) {

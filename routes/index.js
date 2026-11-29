@@ -13,7 +13,8 @@ const {
 
 const {
   productImage,
-  resolveImageUrl
+  resolveImageUrl,
+  handleUploadError
 } = require('../middleware/upload');
 
 const authCtrl = require('../controllers/authController');
@@ -212,6 +213,25 @@ router.get(
   '/auth/me',
   authenticate,
   authCtrl.me
+);
+
+router.post(
+  '/auth/profile-image',
+  authenticate,
+  (req, res, next) => {
+    req.uploadFolder = 'mawego-bookshop/profiles';
+    next();
+  },
+  productImage(),
+  handleUploadError,
+  resolveImageUrl,
+  authCtrl.uploadProfileImage
+);
+
+router.delete(
+  '/auth/profile-image',
+  authenticate,
+  authCtrl.removeProfileImage
 );
 
 router.get(

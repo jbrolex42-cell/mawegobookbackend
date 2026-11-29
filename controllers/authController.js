@@ -11,6 +11,10 @@ const {
   revokeAllSessions
 } = require('../middleware/auth');
 const { serializeMany } = require('../utils/helpers');
+const {
+  removeLocalUpload,
+  removeCloudinaryUpload
+} = require('../middleware/upload');
 
 const {
   sendWelcomeEmail,
@@ -69,6 +73,7 @@ function safeUser(user, includeStatus = false) {
     email: user.email,
     full_name: user.full_name,
     phone: user.phone || null,
+    profile_image_url: user.profile_image_url || null,
     role: user.role,
     reward_points: Number(user.reward_points || 0)
   };
@@ -495,14 +500,128 @@ exports.resetPassword = async (req, res) => {
   }
 };
 
-exports.me = (req, res) => {
+async function removePreviousProfileImage(user) {
+  if (!user) return;
+
+  try {
+    if (
+      user.profile_image_storage === 'cloudinary' &&
+      user.profile_image_public_id
+    ) {
+      await removeCloudinaryUpload(user.profile_image_public_id);
+      return;
+    }
+
+    if (
+      user.profile_image_storage === 'local' &&
+      user.profile_image_url
+    ) {
+      const pathname = String(user.profile_image_url).split('?')[0];
+      const filename = decodeURIComponent(pathname.split('/').pop() || '');
+      if (filename) await removeLocalUpload(filename);
+    }
+  } catch (error) {
+    // A cleanup failure should not undo a successful profile update.
+    console.error('[Profile image] Previous image cleanup failed:', error.message);
+  }
+}
+
+exports.uploadProfileImage = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return sendError(res, 401, 'Authentication required');
+    }
+
+    if (!req.file || !req.imageUrl) {
+      return sendError(res, 400, 'Please choose a valid profile picture');
+    }
+
+    const user = await User.findById(req.user.id).select(
+      '+profile_image_storage +profile_image_public_id'
+    );
+
+    if (!user || user.is_active !== true) {
+      return sendError(res, 404, 'User account not found');
+    }
+
+    const previousImage = {
+      profile_image_url: user.profile_image_url,
+      profile_image_storage: user.profile_image_storage,
+      profile_image_public_id: user.profile_image_public_id
+    };
+
+    user.profile_image_url = req.imageUrl;
+    user.profile_image_storage = req.imageStorage || null;
+    user.profile_image_public_id = req.cloudinaryPublicId || null;
+
+    await user.save();
+    await removePreviousProfileImage(previousImage);
+
+    return res.status(200).json({
+      message: 'Profile picture updated successfully',
+      user: safeUser(user)
+    });
+  } catch (error) {
+    console.error('[Profile image] Upload failed:', error);
+    return sendError(res, 500, 'Unable to update your profile picture. Please try again.');
+  }
+};
+
+exports.removeProfileImage = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return sendError(res, 401, 'Authentication required');
+    }
+
+    const user = await User.findById(req.user.id).select(
+      '+profile_image_storage +profile_image_public_id'
+    );
+
+    if (!user) {
+      return sendError(res, 404, 'User account not found');
+    }
+
+    const previousImage = {
+      profile_image_url: user.profile_image_url,
+      profile_image_storage: user.profile_image_storage,
+      profile_image_public_id: user.profile_image_public_id
+    };
+
+    user.profile_image_url = null;
+    user.profile_image_storage = null;
+    user.profile_image_public_id = null;
+
+    await user.save();
+    await removePreviousProfileImage(previousImage);
+
+    return res.status(200).json({
+      message: 'Profile picture removed successfully',
+      user: safeUser(user)
+    });
+  } catch (error) {
+    console.error('[Profile image] Removal failed:', error);
+    return sendError(res, 500, 'Unable to remove your profile picture. Please try again.');
+  }
+};
+
+exports.me = async (req, res) => {
   if (!req.user) {
     return sendError(res, 401, 'Authentication required');
   }
 
-  return res.status(200).json({
-    user: req.user
-  });
+  try {
+    const user = await User.findById(req.user.id);
+    if (!user || user.is_active !== true) {
+      return sendError(res, 404, 'User account not found');
+    }
+
+    return res.status(200).json({
+      user: safeUser(user)
+    });
+  } catch (error) {
+    logError('Load current user', error);
+    return sendError(res, 500, 'Unable to load your account');
+  }
 };
 
 exports.myOrders = async (req, res) => {

@@ -131,6 +131,27 @@ const UserSchema = new Schema(
       maxlength: 30
     },
 
+    // Customer profile photo. The public URL is safe to return to the client;
+    // storage metadata is retained only for replacing/removing the old file.
+    profile_image_url: {
+      type: String,
+      default: null,
+      maxlength: 2048
+    },
+
+    profile_image_storage: {
+      type: String,
+      enum: ['cloudinary', 'local', null],
+      default: null,
+      select: false
+    },
+
+    profile_image_public_id: {
+      type: String,
+      default: null,
+      select: false
+    },
+
     role: {
       type: String,
       enum: ['customer', 'staff', 'manager', 'owner'],
