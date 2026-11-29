@@ -2,16 +2,17 @@
 'use strict';
 
 /* ==========================================================================
-   Dependencies
+   Environment and Dependencies
    ========================================================================== */
 
+const path = require('path');
+
 require('dotenv').config({
-  path: require('path').join(__dirname, '..', '.env')
+  path: path.join(__dirname, '..', '.env')
 });
 
 const express = require('express');
 const cors = require('cors');
-const path = require('path');
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const rateLimit = require('express-rate-limit');
@@ -50,7 +51,7 @@ const TRUST_PROXY_HOPS =
     : (IS_PRODUCTION || process.env.RENDER === 'true' ? 1 : 0);
 
 /* ==========================================================================
-   Configuration Helpers
+   Helpers
    ========================================================================== */
 
 function parseList(value) {
@@ -69,7 +70,7 @@ function normalizeOrigin(value) {
     }
 
     if (url.username || url.password) {
-      throw new Error('Credentials are not allowed in an origin');
+      throw new Error('Credentials are not allowed');
     }
 
     return url.origin;
@@ -78,13 +79,8 @@ function normalizeOrigin(value) {
   }
 }
 
-// Declare ALLOWED_ORIGINS only once.
 const ALLOWED_ORIGINS = parseList(process.env.CORS_ORIGIN)
   .map(normalizeOrigin);
-
-/* ==========================================================================
-   Logging
-   ========================================================================== */
 
 function log(level, message, meta = {}) {
   const entry = {
@@ -101,19 +97,19 @@ function log(level, message, meta = {}) {
 
   if (IS_PRODUCTION) {
     writer(JSON.stringify(entry));
-    return;
+  } else {
+    const {
+      time,
+      level: logLevel,
+      message: logMessage,
+      ...extra
+    } = entry;
+
+    writer(
+      `[${logLevel.toUpperCase()}] ${logMessage}`,
+      Object.keys(extra).length ? extra : ''
+    );
   }
-
-  const {
-    time,
-    level: _level,
-    message: _message,
-    ...rest
-  } = entry;
-
-  const extra = Object.keys(rest).length ? rest : '';
-
-  writer(`[${level.toUpperCase()}] ${message}`, extra);
 }
 
 /* ==========================================================================
@@ -150,83 +146,51 @@ function validateEnvironment() {
     ) {
       log(
         'warn',
-        '[SECURITY WARNING] Configure a strong administrator password.'
+        'Configure a strong administrator password.'
       );
     }
 
     if (!ALLOWED_ORIGINS.length) {
       log(
         'warn',
-        '[SECURITY] CORS_ORIGIN is not set. Only same-origin browser requests will be accepted.'
+        'CORS_ORIGIN is not configured. Only same-origin browser requests will be allowed.'
       );
     }
   }
 
-  if (ALLOWED_ORIGINS.includes('*')) {
-    throw new Error(
-      'Wildcard CORS is not permitted.'
-    );
-  }
-
-  for (const origin of ALLOWED_ORIGINS) {
-    try {
-      const url = new URL(origin);
-
-      if (
-        !['http:', 'https:'].includes(url.protocol) ||
-        url.origin !== origin
-      ) {
-        throw new Error('Invalid origin');
-      }
-    } catch {
-      throw new Error(
-        `CORS_ORIGIN contains an invalid origin: "${origin}".`
-      );
-    }
-  }
-
-  if (
-    !Number.isInteger(TRUST_PROXY_HOPS) ||
-    TRUST_PROXY_HOPS < 0 ||
-    TRUST_PROXY_HOPS > 10
-  ) {
+  if (!Number.isInteger(TRUST_PROXY_HOPS) ||
+      TRUST_PROXY_HOPS < 0 ||
+      TRUST_PROXY_HOPS > 10) {
     throw new Error(
       'TRUST_PROXY_HOPS must be an integer between 0 and 10.'
     );
   }
 
-  if (
-    !Number.isInteger(PORT) ||
-    PORT < 1 ||
-    PORT > 65535
-  ) {
+  if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
     throw new Error('Invalid server PORT configuration.');
   }
 }
 
 /* ==========================================================================
-   Core Express Settings
+   Express Configuration
    ========================================================================== */
 
 app.disable('x-powered-by');
 
 app.set(
   'trust proxy',
-  TRUST_PROXY_HOPS > 0
-    ? TRUST_PROXY_HOPS
-    : false
+  TRUST_PROXY_HOPS > 0 ? TRUST_PROXY_HOPS : false
 );
 
-// Compression is optional.
+// Optional compression.
 try {
-  const compression = require('compression');
-  app.use(compression());
+  app.use(require('compression')());
 } catch {
-  // Continue without compression if the package is not installed.
+  log('warn', 'Compression package unavailable. Continuing without compression.');
 }
 
 /* ==========================================================================
-   Request ID and Request Logging
+   Request ID
    ========================================================================== */
 
 app.use((req, res, next) => {
@@ -241,6 +205,10 @@ app.use((req, res, next) => {
 
   next();
 });
+
+/* ==========================================================================
+   Request Logging
+   ========================================================================== */
 
 app.use((req, res, next) => {
   const startedAt = process.hrtime.bigint();
@@ -278,7 +246,7 @@ app.use((req, res, next) => {
 });
 
 /* ==========================================================================
-   Security Headers and Content Security Policy
+   Security Headers
    ========================================================================== */
 
 function buildContentSecurityPolicy() {
@@ -372,10 +340,7 @@ app.use((req, res, next) => {
     'same-origin-allow-popups'
   );
 
-  res.setHeader(
-    CSP_HEADER_NAME,
-    CONTENT_SECURITY_POLICY
-  );
+  res.setHeader(CSP_HEADER_NAME, CONTENT_SECURITY_POLICY);
 
   if (IS_PRODUCTION) {
     res.setHeader(
@@ -407,7 +372,8 @@ function corsOptionsDelegate(req, callback) {
     allowedHeaders: [
       'Content-Type',
       'Authorization',
-      'X-Requested-With'
+      'X-Requested-With',
+      'X-Request-Id'
     ],
 
     exposedHeaders: [
@@ -419,7 +385,6 @@ function corsOptionsDelegate(req, callback) {
 
   const origin = req.get('Origin');
 
-  // Requests without Origin are not browser cross-origin requests.
   if (!origin) {
     return callback(null, {
       ...base,
@@ -432,13 +397,9 @@ function corsOptionsDelegate(req, callback) {
   try {
     normalizedOrigin = new URL(origin).origin;
   } catch {
-    return callback(null, {
-      ...base,
-      origin: false
-    });
+    return callback(new Error('Invalid request origin.'));
   }
 
-  // Allow explicitly configured frontend origins.
   if (ALLOWED_ORIGINS.includes(normalizedOrigin)) {
     return callback(null, {
       ...base,
@@ -446,7 +407,6 @@ function corsOptionsDelegate(req, callback) {
     });
   }
 
-  // Allow same-origin requests.
   try {
     if (new URL(origin).host === req.get('Host')) {
       return callback(null, {
@@ -458,7 +418,6 @@ function corsOptionsDelegate(req, callback) {
     // Invalid origin.
   }
 
-  // Development fallback only.
   if (!IS_PRODUCTION && ALLOWED_ORIGINS.length === 0) {
     return callback(null, {
       ...base,
@@ -466,20 +425,16 @@ function corsOptionsDelegate(req, callback) {
     });
   }
 
-  // Reject all other browser origins.
-  return callback(null, {
-    ...base,
-    origin: false
-  });
+  return callback(new Error('Origin not allowed by CORS.'));
 }
 
 app.use(cors(corsOptionsDelegate));
 
 /* ==========================================================================
-   Body Parsing
+   Request Body Parsing
    ========================================================================== */
 
-// Admin routes can receive larger JSON requests.
+// Parse admin JSON requests with the larger configured limit.
 app.use(
   '/api/admin',
   express.json({
@@ -487,13 +442,14 @@ app.use(
   })
 );
 
-// General API JSON requests.
+// Parse all other JSON requests.
 app.use(
   express.json({
     limit: JSON_BODY_LIMIT
   })
 );
 
+// Parse URL-encoded requests.
 app.use(
   express.urlencoded({
     extended: true,
@@ -541,7 +497,7 @@ const authenticationLimiter = createLimiter({
 const paymentLimiter = createLimiter({
   windowMs: MINUTES_15,
   max: IS_PRODUCTION ? 20 : 100,
-  error: 'Too many payment requests. Please wait a few minutes and try again.'
+  error: 'Too many payment requests. Please wait and try again.'
 });
 
 const orderLimiter = createLimiter({
@@ -556,28 +512,27 @@ const couponLimiter = createLimiter({
   error: 'Too many coupon attempts. Please try again later.'
 });
 
-// Order tracking is polled during checkout.
 const trackLimiter = createLimiter({
   windowMs: MINUTES_15,
   max: IS_PRODUCTION ? 240 : 600,
   error: 'Too many order lookups. Please try again later.'
 });
 
-// Provider callbacks must not be throttled by the specialized payment limiter.
 const PROVIDER_CALLBACK_PATTERN =
   /(callback|webhook|ipn|notify|confirmation|validation|result|timeout)/i;
 
 function limitWhen(test, limiter) {
-  return (req, res, next) => (
-    test(req)
-      ? limiter(req, res, next)
-      : next()
-  );
+  return (req, res, next) => {
+    if (test(req)) {
+      return limiter(req, res, next);
+    }
+
+    return next();
+  };
 }
 
 app.use('/api/', generalLimiter);
 
-// Login, registration and password routes.
 app.use(limitWhen(
   req =>
     req.method === 'POST' &&
@@ -585,7 +540,6 @@ app.use(limitWhen(
   authenticationLimiter
 ));
 
-// M-Pesa, STK, card and payment initiation.
 app.use(limitWhen(
   req =>
     req.method === 'POST' &&
@@ -594,7 +548,6 @@ app.use(limitWhen(
   paymentLimiter
 ));
 
-// Order creation.
 app.use(limitWhen(
   req =>
     req.method === 'POST' &&
@@ -602,7 +555,6 @@ app.use(limitWhen(
   orderLimiter
 ));
 
-// Coupon and promotion attempts.
 app.use(limitWhen(
   req =>
     !req.path.startsWith('/api/admin') &&
@@ -610,7 +562,6 @@ app.use(limitWhen(
   couponLimiter
 ));
 
-// Public order tracking.
 app.use(limitWhen(
   req =>
     !req.path.startsWith('/api/admin') &&
@@ -619,22 +570,18 @@ app.use(limitWhen(
 ));
 
 /* ==========================================================================
-   Uploads and API
+   Uploads and API Defaults
    ========================================================================== */
 
-function initializeDirectories() {
-  fs.mkdirSync(UPLOADS_PATH, {
-    recursive: true
-  });
-}
+fs.mkdirSync(UPLOADS_PATH, {
+  recursive: true
+});
 
-// API responses are private by default.
 app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
 
-// Uploaded files.
 app.use(
   '/uploads',
   express.static(UPLOADS_PATH, {
@@ -653,18 +600,12 @@ app.get('/api/health', (req, res) => {
   const databaseConnected =
     mongoose.connection.readyState === 1;
 
-  const status = databaseConnected
-    ? 'ok'
-    : 'degraded';
-
-  res.status(databaseConnected ? 200 : 503).json({
+  return res.status(databaseConnected ? 200 : 503).json({
     success: databaseConnected,
-    status,
+    status: databaseConnected ? 'ok' : 'degraded',
     service: 'mawego-bookshop',
     environment: NODE_ENV,
-    database: databaseConnected
-      ? 'connected'
-      : 'disconnected',
+    database: databaseConnected ? 'connected' : 'disconnected',
     uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString()
   });
@@ -682,7 +623,7 @@ app.use(
 );
 
 /* ==========================================================================
-   Cached Public Settings
+   Public Settings Cache
    ========================================================================== */
 
 let settingsCache = {
@@ -701,7 +642,6 @@ async function loadSettings() {
     return settingsCache.value;
   }
 
-  // Reuse an ongoing database query.
   if (settingsCache.pending) {
     return settingsCache.pending;
   }
@@ -722,15 +662,10 @@ async function loadSettings() {
       return settings;
 
     } catch (error) {
-      // Return stale settings if a previous cache exists.
       if (settingsCache.value) {
-        log(
-          'warn',
-          'Serving stale settings after database error',
-          {
-            message: error.message
-          }
-        );
+        log('warn', 'Serving stale settings after database error', {
+          message: error.message
+        });
 
         return settingsCache.value;
       }
@@ -778,12 +713,10 @@ function setStaticCacheHeaders(res, filePath) {
 
   if (extension === '.html') {
     res.setHeader('Cache-Control', 'no-cache');
-
   } else if (
     ['.js', '.css', '.json', '.webmanifest'].includes(extension)
   ) {
     res.setHeader('Cache-Control', 'public, max-age=3600');
-
   } else {
     res.setHeader('Cache-Control', 'public, max-age=604800');
   }
@@ -798,7 +731,10 @@ app.use(
   })
 );
 
-// Unknown API endpoints return JSON.
+/* ==========================================================================
+   API 404 Handler
+   ========================================================================== */
+
 app.use('/api', (req, res) => {
   return res.status(404).json({
     success: false,
@@ -806,8 +742,15 @@ app.use('/api', (req, res) => {
   });
 });
 
-// Frontend page fallback.
-app.get('*', (req, res) => {
+/* ==========================================================================
+   Frontend Fallback
+   ========================================================================== */
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return next();
+  }
+
   let decodedPath;
 
   try {
@@ -817,8 +760,8 @@ app.get('*', (req, res) => {
   }
 
   if (
-    decodedPath.startsWith('/uploads/') ||
-    decodedPath === '/uploads'
+    decodedPath === '/uploads' ||
+    decodedPath.startsWith('/uploads/')
   ) {
     return res.status(404).send('Not found');
   }
@@ -866,14 +809,13 @@ app.get('*', (req, res) => {
 });
 
 /* ==========================================================================
-   Error Handling
+   Error Classification
    ========================================================================== */
 
 function classifyError(error) {
   const name = error?.name || '';
   const code = error?.code;
 
-  // Malformed JSON.
   if (
     error instanceof SyntaxError &&
     error.status === 400 &&
@@ -885,7 +827,6 @@ function classifyError(error) {
     };
   }
 
-  // Request body too large.
   if (
     error.status === 413 ||
     error.type === 'entity.too.large'
@@ -896,11 +837,7 @@ function classifyError(error) {
     };
   }
 
-  // File upload errors.
-  if (
-    name === 'MulterError' ||
-    /multer|file type|file size|image upload/i.test(error.message || '')
-  ) {
+  if (name === 'MulterError') {
     return {
       status: 400,
       message: IS_PRODUCTION
@@ -909,7 +846,6 @@ function classifyError(error) {
     };
   }
 
-  // Mongoose validation.
   if (name === 'ValidationError') {
     return {
       status: 400,
@@ -919,7 +855,6 @@ function classifyError(error) {
     };
   }
 
-  // Invalid ObjectId or value.
   if (name === 'CastError') {
     return {
       status: 400,
@@ -927,7 +862,6 @@ function classifyError(error) {
     };
   }
 
-  // Duplicate database record.
   if (code === 11000) {
     return {
       status: 409,
@@ -935,24 +869,20 @@ function classifyError(error) {
     };
   }
 
-  // Database unavailable.
-  if (
-    [
-      'MongoNetworkError',
-      'MongoNetworkTimeoutError',
-      'MongoServerSelectionError',
-      'MongooseServerSelectionError',
-      'MongoNotConnectedError',
-      'MongoPoolClearedError'
-    ].includes(name)
-  ) {
+  if ([
+    'MongoNetworkError',
+    'MongoNetworkTimeoutError',
+    'MongoServerSelectionError',
+    'MongooseServerSelectionError',
+    'MongoNotConnectedError',
+    'MongoPoolClearedError'
+  ].includes(name)) {
     return {
       status: 503,
       message: 'Service temporarily unavailable. Please try again shortly.'
     };
   }
 
-  // Authentication token errors.
   if (name === 'TokenExpiredError') {
     return {
       status: 401,
@@ -970,7 +900,6 @@ function classifyError(error) {
     };
   }
 
-  // Other deliberate client errors.
   if (
     error.status >= 400 &&
     error.status < 500
@@ -984,7 +913,6 @@ function classifyError(error) {
     };
   }
 
-  // Unexpected server errors.
   return {
     status: 500,
     message: IS_PRODUCTION
@@ -992,6 +920,10 @@ function classifyError(error) {
       : error.message || 'Internal server error.'
   };
 }
+
+/* ==========================================================================
+   Global Error Handler
+   ========================================================================== */
 
 app.use((error, req, res, next) => {
   if (res.headersSent) {
@@ -1032,10 +964,7 @@ app.use((error, req, res, next) => {
    ========================================================================== */
 
 async function initializeDatabase() {
-  log(
-    'info',
-    '[DATABASE] Initializing Mawego Bookshop...'
-  );
+  log('info', 'Initializing Mawego Bookshop database...');
 
   const { init } = require('./utils/initDb');
 
@@ -1043,10 +972,7 @@ async function initializeDatabase() {
     await init();
   }
 
-  log(
-    'info',
-    '[DATABASE] Initialization completed.'
-  );
+  log('info', 'Database initialization completed.');
 }
 
 /* ==========================================================================
@@ -1063,13 +989,10 @@ async function shutdown(signal, exitCode = 0) {
 
   shuttingDown = true;
 
-  log(
-    'info',
-    `[SERVER] ${signal} received. Starting graceful shutdown...`
-  );
+  log('info', `${signal} received. Starting graceful shutdown...`);
 
   const forceExit = setTimeout(() => {
-    log('error', '[SERVER] Shutdown timeout exceeded.');
+    log('error', 'Shutdown timeout exceeded.');
     process.exit(1);
   }, SHUTDOWN_TIMEOUT);
 
@@ -1086,9 +1009,7 @@ async function shutdown(signal, exitCode = 0) {
           return resolve();
         });
 
-        if (
-          typeof server.closeIdleConnections === 'function'
-        ) {
+        if (typeof server.closeIdleConnections === 'function') {
           server.closeIdleConnections();
         }
       });
@@ -1098,21 +1019,17 @@ async function shutdown(signal, exitCode = 0) {
 
     clearTimeout(forceExit);
 
-    log('info', '[DATABASE] MongoDB disconnected.');
-    log('info', '[SERVER] Shutdown completed successfully.');
+    log('info', 'MongoDB disconnected.');
+    log('info', 'Shutdown completed successfully.');
 
     process.exit(exitCode);
 
   } catch (error) {
     clearTimeout(forceExit);
 
-    log(
-      'error',
-      '[SERVER] Shutdown failed',
-      {
-        message: error.message
-      }
-    );
+    log('error', 'Shutdown failed', {
+      message: error.message
+    });
 
     process.exit(1);
   }
@@ -1123,25 +1040,17 @@ async function shutdown(signal, exitCode = 0) {
    ========================================================================== */
 
 process.on('unhandledRejection', reason => {
-  log(
-    'error',
-    '[PROCESS] Unhandled promise rejection',
-    {
-      message: reason?.message || String(reason),
-      stack: reason?.stack
-    }
-  );
+  log('error', 'Unhandled promise rejection', {
+    message: reason?.message || String(reason),
+    stack: reason?.stack
+  });
 });
 
 process.on('uncaughtException', error => {
-  log(
-    'error',
-    '[PROCESS] Uncaught exception',
-    {
-      message: error.message,
-      stack: error.stack
-    }
-  );
+  log('error', 'Uncaught exception', {
+    message: error.message,
+    stack: error.stack
+  });
 
   shutdown('uncaughtException', 1);
 });
@@ -1157,31 +1066,20 @@ async function start() {
     console.log('       MAWEGO BOOKSHOP ONLINE');
     console.log('========================================');
 
-    log(
-      'info',
-      '[STARTUP] Validating configuration...'
-    );
+    log('info', 'Validating configuration...');
 
     validateEnvironment();
 
-    initializeDirectories();
+    fs.mkdirSync(UPLOADS_PATH, {
+      recursive: true
+    });
 
-    log(
-      'info',
-      `[SECURITY] Trusted proxy hops: ${TRUST_PROXY_HOPS}`
-    );
-
-    log(
-      'info',
-      '[STARTUP] Connecting to MongoDB...'
-    );
+    log('info', `Trusted proxy hops: ${TRUST_PROXY_HOPS}`);
+    log('info', 'Connecting to MongoDB...');
 
     await connectMongo();
 
-    log(
-      'info',
-      '[DATABASE] Connected successfully.'
-    );
+    log('info', 'MongoDB connected successfully.');
 
     await initializeDatabase();
 
@@ -1209,28 +1107,19 @@ async function start() {
       console.log('');
     });
 
-    server.keepAliveTimeout = 65 * 1000;
-    server.headersTimeout = 66 * 1000;
+    server.keepAliveTimeout = 65000;
+    server.headersTimeout = 66000;
 
     server.on('error', error => {
-      log(
-        'error',
-        '[HTTP SERVER ERROR]',
-        {
-          message: error.message
-        }
-      );
+      log('error', 'HTTP server error', {
+        message: error.message
+      });
 
       process.exitCode = 1;
     });
 
-    process.once('SIGTERM', () => {
-      shutdown('SIGTERM');
-    });
-
-    process.once('SIGINT', () => {
-      shutdown('SIGINT');
-    });
+    process.once('SIGTERM', () => shutdown('SIGTERM'));
+    process.once('SIGINT', () => shutdown('SIGINT'));
 
   } catch (error) {
     console.error('');
@@ -1249,7 +1138,7 @@ async function start() {
 }
 
 /* ==========================================================================
-   Start Only When Executed Directly
+   Application Export and Startup
    ========================================================================== */
 
 if (require.main === module) {
