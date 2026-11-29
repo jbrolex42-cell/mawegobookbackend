@@ -5,7 +5,11 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 
 const { User, Order } = require('../models');
-const { signToken } = require('../middleware/auth');
+const {
+  signToken,
+  issueSession,
+  revokeAllSessions
+} = require('../middleware/auth');
 const { serializeMany } = require('../utils/helpers');
 
 const {
@@ -145,6 +149,39 @@ function getActor(req) {
     : null;
 }
 
+/**
+ * Starts a tracked session (short access token + rotating refresh token).
+ * If session storage fails, falls back to a plain access token so login still works.
+ */
+async function createAuthTokens(user, req, res) {
+  try {
+    const session = await issueSession(user, req, res);
+
+    return {
+      token: session.token,
+      refresh_token: session.refresh_token,
+      expires_in: session.expires_in
+    };
+
+  } catch (error) {
+    logError('Session creation failed, issuing legacy token', error);
+
+    return { token: signToken(user) };
+  }
+}
+
+/**
+ * Ends every session for a user after a password reset, deactivation or role change.
+ * A failure here is logged but never blocks the main action.
+ */
+async function endAllSessions(userId, reason) {
+  try {
+    await revokeAllSessions(userId, { reason });
+  } catch (error) {
+    logError('Session revocation failed', error);
+  }
+}
+
 exports.register = async (req, res) => {
   try {
     const {
@@ -201,7 +238,7 @@ exports.register = async (req, res) => {
       is_active: true
     });
 
-    const token = signToken(user);
+    const tokens = await createAuthTokens(user, req, res);
 
     try {
       await sendWelcomeEmail({
@@ -224,7 +261,7 @@ exports.register = async (req, res) => {
     return res.status(201).json({
       message: 'Account created successfully',
       user: safeUser(user),
-      token
+      ...tokens
     });
 
   } catch (error) {
@@ -273,12 +310,12 @@ exports.login = async (req, res) => {
       return sendError(res, 401, 'Invalid email or password');
     }
 
-    const token = signToken(user);
+    const tokens = await createAuthTokens(user, req, res);
 
     return res.status(200).json({
       message: 'Login successful',
       user: safeUser(user),
-      token
+      ...tokens
     });
 
   } catch (error) {
@@ -411,7 +448,7 @@ exports.resetPassword = async (req, res) => {
     const tokenHash = hashResetToken(token);
     const passwordHash = await hashPassword(password);
 
-    const result = await User.updateOne(
+    const resetUser = await User.findOneAndUpdate(
       {
         password_reset_token_hash: tokenHash,
         password_reset_expires: {
@@ -427,15 +464,20 @@ exports.resetPassword = async (req, res) => {
           password_reset_expires: null
         }
       }
-    );
+    )
+      .select('_id')
+      .lean();
 
-    if (result.matchedCount === 0) {
+    if (!resetUser) {
       return sendError(
         res,
         400,
         'This password reset link is invalid or has expired. Please request another one.'
       );
     }
+
+    // A reset must sign out every device that used the old password.
+    await endAllSessions(resetUser._id, 'password_reset');
 
     return res.status(200).json({
       message:
@@ -655,6 +697,8 @@ exports.updateStaff = async (req, res) => {
       );
     }
 
+    const previousRole = user.role;
+
     const {
       full_name,
       phone,
@@ -723,6 +767,15 @@ exports.updateStaff = async (req, res) => {
     }
 
     await user.save();
+
+    // Password change, deactivation or role change ends all of that person's sessions.
+    if (
+      password !== undefined ||
+      is_active === false ||
+      (role !== undefined && role !== previousRole)
+    ) {
+      await endAllSessions(user._id, 'staff_account_changed');
+    }
 
     return res.status(200).json({
       message: 'Staff account updated successfully',

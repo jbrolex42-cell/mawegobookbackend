@@ -31,6 +31,7 @@ const notificationCtrl = require('../controllers/notificationController');
 const router = express.Router();
 
 router.use('/newsletter',require('./newsletterRoutes'));
+router.use('/auth', require('./sessionRoutes'));
 
 const passwordResetLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,

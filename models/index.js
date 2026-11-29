@@ -114,7 +114,7 @@ const UserSchema = new Schema(
       maxlength: 254,
       index: true
     },
-
+    tokens_valid_after: { type: Date, default: null },
     password_hash: {
       type: String,
       required: true,
