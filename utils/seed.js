@@ -737,7 +737,6 @@ const PRODUCTS = [
     desc: 'Tourism management and hospitality studies.'
   },
 
-  // EDUCATION
   {
     sku: 'EDU-PSYCH',
     name: 'Educational Psychology',
@@ -757,7 +756,6 @@ const PRODUCTS = [
     desc: 'Teaching methods and classroom practice.'
   },
 
-  // UNIVERSITY
   {
     sku: 'UNI-CALC',
     name: 'University Calculus Volume 1',
@@ -777,7 +775,6 @@ const PRODUCTS = [
     desc: 'Statistics textbook for university students.'
   },
 
-  // LAW AND SOCIAL SCIENCES
   {
     sku: 'LAW-INTRO',
     name: 'Introduction to Kenyan Law',
@@ -797,10 +794,6 @@ const PRODUCTS = [
     desc: 'Introduction to social institutions and society.'
   }
 ];
-
-// ======================================================
-// DEFAULT DELIVERY ZONES
-// ======================================================
 
 const DEFAULT_DELIVERY_ZONES = [
   {
@@ -823,10 +816,6 @@ const DEFAULT_DELIVERY_ZONES = [
   }
 ];
 
-// ======================================================
-// DEFAULT SHOP SETTINGS
-// ======================================================
-
 const DEFAULT_SETTINGS = {
   shop_name: 'Mawego Bookshop',
   currency: 'KES',
@@ -837,10 +826,6 @@ const DEFAULT_SETTINGS = {
   shop_email: 'info@mawegobookshop',
   receipt_footer: 'Thank you for shopping at Mawego Bookshop'
 };
-
-// ======================================================
-// SEED CATEGORIES
-// ======================================================
 
 async function seedCategories() {
   let added = 0;
@@ -865,10 +850,6 @@ async function seedCategories() {
   console.log(`Categories added: ${added}`);
   console.log('Categories ready.');
 }
-
-// ======================================================
-// SEED OWNER ACCOUNT
-// ======================================================
 
 async function seedOwner() {
   const configuredEmail = process.env.ADMIN_EMAIL
@@ -907,10 +888,6 @@ async function seedOwner() {
   console.log(`Owner account created: ${owner.email}`);
 }
 
-// ======================================================
-// SEED DELIVERY ZONES
-// ======================================================
-
 async function seedDeliveryZones() {
   let added = 0;
 
@@ -929,10 +906,6 @@ async function seedDeliveryZones() {
 
   console.log(`Delivery zones added: ${added}`);
 }
-
-// ======================================================
-// SEED SHOP SETTINGS
-// ======================================================
 
 async function seedSettings() {
   let added = 0;
@@ -958,10 +931,6 @@ async function seedSettings() {
   console.log(`Shop settings added: ${added}`);
 }
 
-// ======================================================
-// BUILD CATEGORY LOOKUP
-// ======================================================
-
 async function getCategoryMap() {
   const categories = await Category.find({
     slug: {
@@ -977,10 +946,6 @@ async function getCategoryMap() {
 
   return categoryMap;
 }
-
-// ======================================================
-// SEED PRODUCTS AND INITIAL STOCK
-// ======================================================
 
 async function seedProducts() {
   const categoryMap = await getCategoryMap();
@@ -1027,8 +992,6 @@ async function seedProducts() {
       skipped++;
     }
 
-    // Only create initial stock ledger entries for new products.
-    // Existing inventory is never reset by this script.
     if (isNewProduct) {
       await StockLedger.create({
         product_id: product._id,
@@ -1049,10 +1012,6 @@ async function seedProducts() {
   console.log(`Existing products skipped: ${skipped}`);
   console.log(`Initial stock entries created: ${ledgerEntries}`);
 }
-
-// ======================================================
-// MAIN SEED FUNCTION
-// ======================================================
 
 async function seed() {
   console.log('');
@@ -1079,10 +1038,6 @@ async function seed() {
   console.log(`Products in seed catalogue: ${PRODUCTS.length}`);
   console.log('');
 }
-
-// ======================================================
-// RUN SEED
-// ======================================================
 
 async function main() {
   try {

@@ -406,7 +406,6 @@ app.use(
   })
 );
 
-// Parse URL-encoded requests.
 app.use(
   express.urlencoded({
     extended: true,

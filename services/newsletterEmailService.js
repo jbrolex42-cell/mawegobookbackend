@@ -1,20 +1,11 @@
 
 'use strict';
 
-// ============================================================
-// MAWEGO BOOKSHOP - NEWSLETTER EMAIL SERVICE
-// Provider: Brevo Transactional Email API
-// ============================================================
-
 const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
 
 const REQUEST_TIMEOUT_MS = 30000;
 
 const DEFAULT_SENDER_NAME = 'Mawego Bookshop';
-
-// ============================================================
-// HTML HELPERS
-// ============================================================
 
 const escapeHtml = (value = '') => {
   return String(value).replace(/[&<>"']/g, (char) => ({
@@ -26,9 +17,6 @@ const escapeHtml = (value = '') => {
   })[char]);
 };
 
-// Extract the body when the admin provides a complete HTML document.
-// Prevents nested DOCTYPE, HTML and BODY tags inside the email layout.
-
 const extractEmailBody = (html) => {
   let content = String(html || '').trim();
 
@@ -36,19 +24,16 @@ const extractEmailBody = (html) => {
     return '';
   }
 
-  // Remove script blocks.
   content = content.replace(
     /<script\b[^>]*>[\s\S]*?<\/script>/gi,
     ''
   );
 
-  // Remove document declarations.
   content = content.replace(
     /<!doctype[^>]*>/gi,
     ''
   );
 
-  // Extract body contents if a complete document was supplied.
   const bodyMatch = content.match(
     /<body\b[^>]*>([\s\S]*?)<\/body>/i
   );
@@ -56,13 +41,12 @@ const extractEmailBody = (html) => {
   if (bodyMatch) {
     content = bodyMatch[1];
   } else {
-    // Remove head section if there is no body wrapper.
+  
     content = content.replace(
       /<head\b[^>]*>[\s\S]*?<\/head>/gi,
       ''
     );
 
-    // Remove outer document tags.
     content = content
       .replace(/<\/?html\b[^>]*>/gi, '')
       .replace(/<\/?body\b[^>]*>/gi, '');
@@ -70,10 +54,6 @@ const extractEmailBody = (html) => {
 
   return content.trim();
 };
-
-// ============================================================
-// CONFIGURATION
-// ============================================================
 
 const getEmailConfiguration = () => {
   const apiKey = process.env.BREVO_API_KEY;
@@ -117,10 +97,6 @@ const getEmailConfiguration = () => {
   };
 };
 
-// ============================================================
-// RESPONSE HANDLING
-// ============================================================
-
 const parseBrevoResponse = async (response) => {
   const responseText = await response.text();
 
@@ -137,10 +113,6 @@ const parseBrevoResponse = async (response) => {
   }
 };
 
-// ============================================================
-// SEND NEWSLETTER EMAIL
-// ============================================================
-
 async function sendNewsletterEmail({
   to,
   subject,
@@ -156,10 +128,6 @@ async function sendNewsletterEmail({
   const emailHtml = String(html || '').trim();
 
   const emailText = String(text || '').trim();
-
-  // ----------------------------------------------------------
-  // VALIDATION
-  // ----------------------------------------------------------
 
   if (
     !recipient ||
@@ -188,10 +156,6 @@ async function sendNewsletterEmail({
     );
   }
 
-  // ----------------------------------------------------------
-  // EMAIL PAYLOAD
-  // ----------------------------------------------------------
-
   const payload = {
     sender: {
       name: config.senderName,
@@ -205,18 +169,9 @@ async function sendNewsletterEmail({
     ],
 
     subject: emailSubject,
-
-    // IMPORTANT:
-    // Send actual HTML, never escape it here.
     htmlContent: emailHtml,
-
-    // Plain-text alternative.
     textContent: emailText || 'Please view this email in an HTML-compatible email client.',
   };
-
-  // ----------------------------------------------------------
-  // BREVO REQUEST
-  // ----------------------------------------------------------
 
   const controller = new AbortController();
 
@@ -241,10 +196,6 @@ async function sendNewsletterEmail({
 
     const result = await parseBrevoResponse(response);
 
-    // --------------------------------------------------------
-    // ERROR HANDLING
-    // --------------------------------------------------------
-
     if (!response.ok) {
       const errorMessage =
         result.message ||
@@ -260,10 +211,6 @@ async function sendNewsletterEmail({
 
       throw new Error(errorMessage);
     }
-
-    // --------------------------------------------------------
-    // SUCCESS
-    // --------------------------------------------------------
 
     console.info('[Newsletter] Email accepted by Brevo:', {
       recipient,
@@ -301,11 +248,6 @@ async function sendNewsletterEmail({
     clearTimeout(timeout);
   }
 }
-
-// ============================================================
-// NEWSLETTER EMAIL LAYOUT
-// Responsive, table-based email structure.
-// ============================================================
 
 function newsletterEmailLayout(content) {
   const emailContent = extractEmailBody(content);
@@ -501,10 +443,6 @@ function newsletterEmailLayout(content) {
 </html>
   `;
 }
-
-// ============================================================
-// EXPORTS
-// ============================================================
 
 module.exports = {
   sendNewsletterEmail,

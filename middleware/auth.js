@@ -7,10 +7,6 @@ const mongoose = require('mongoose');
 const { User } = require('../models');
 const Session = require('../models/Session');
 
-/* ==========================================================================
-   Configuration
-   ========================================================================== */
-
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -18,11 +14,8 @@ const JWT_ISSUER = process.env.JWT_ISSUER || 'mawego-bookshop';
 const JWT_AUDIENCE = process.env.JWT_AUDIENCE || 'mawego-api';
 const TOKEN_ALGORITHM = 'HS256';
 
-// Access token lifetime for tokens that belong to a session (short, refreshed silently).
 const ACCESS_TOKEN_TTL = process.env.ACCESS_TOKEN_TTL || '15m';
 
-// Lifetime for legacy session-less tokens created by signToken(user).
-// Lower this (for example to '1h') once every client uses sessions.
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 
 const REFRESH_TOKEN_TTL_DAYS = Number(process.env.REFRESH_TOKEN_TTL_DAYS) || 14;
@@ -30,15 +23,10 @@ const SESSION_MAX_DAYS = Number(process.env.SESSION_MAX_DAYS) || 30;
 const REFRESH_REUSE_GRACE_MS = Number(process.env.REFRESH_REUSE_GRACE_MS) || 10 * 1000;
 const MAX_SESSIONS_PER_USER = Number(process.env.MAX_SESSIONS_PER_USER) || 10;
 
-// Tokens created before session tracking have no `sid`. Keep accepting them until
-// they expire, then set JWT_ALLOW_LEGACY_TOKENS=false.
 const ALLOW_LEGACY_TOKENS = process.env.JWT_ALLOW_LEGACY_TOKENS !== 'false';
 
-// Email, role and name are no longer put in tokens (the database is the source of truth).
-// Set JWT_LEGACY_CLAIMS=true if some client still decodes them from the token.
 const LEGACY_CLAIMS = process.env.JWT_LEGACY_CLAIMS === 'true';
 
-// HttpOnly cookie transport. Off until the frontend is ready to use it.
 const AUTH_COOKIES = process.env.AUTH_COOKIES === 'true';
 
 const COOKIE_NAMES = Object.freeze({
@@ -50,8 +38,6 @@ const COOKIE_NAMES = Object.freeze({
 const STAFF_ROLES = ['staff', 'manager', 'owner'];
 const MANAGER_ROLES = ['manager', 'owner'];
 
-// Roles that pass every permission check. "staff" is deliberately NOT here,
-// so individual permissions restrict staff accounts.
 const PERMISSION_BYPASS_ROLES = String(
   process.env.PERMISSION_BYPASS_ROLES || 'owner,manager'
 )
@@ -59,9 +45,6 @@ const PERMISSION_BYPASS_ROLES = String(
   .map(role => role.trim().toLowerCase())
   .filter(Boolean);
 
-// "audit"   : staff without the permission are still allowed, but a warning is logged.
-// "enforce" : staff without the permission receive 403.
-// Review the audit log, then switch to enforce.
 const PERMISSION_MODE =
   process.env.PERMISSION_MODE === 'enforce' ? 'enforce' : 'audit';
 
@@ -77,10 +60,6 @@ if (!JWT_SECRET || JWT_SECRET.length < 32) {
   );
 }
 
-/* ==========================================================================
-   Helpers
-   ========================================================================== */
-
 class AuthError extends Error {
   constructor(message, status = 401, code = 'auth_error') {
     super(message);
@@ -90,8 +69,6 @@ class AuthError extends Error {
   }
 }
 
-// Extends JsonWebTokenError so existing `instanceof jwt.JsonWebTokenError` checks
-// treat payload problems as 401 instead of 500.
 class InvalidTokenError extends jwt.JsonWebTokenError {
   constructor(message) {
     super(message);
@@ -188,9 +165,6 @@ const getCookies = req => {
   return req._parsedAuthCookies;
 };
 
-/**
- * Bearer header always wins. The access cookie is used only when AUTH_COOKIES is on.
- */
 function extractToken(req) {
   const header = req.headers.authorization;
 
@@ -215,9 +189,6 @@ function extractToken(req) {
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-/**
- * Double-submit CSRF check, required only for cookie-authenticated unsafe requests.
- */
 function passesCsrf(req) {
   if (SAFE_METHODS.has(req.method)) {
     return true;
@@ -259,16 +230,6 @@ const getJwtSecret = () => {
   return JWT_SECRET;
 };
 
-/* ==========================================================================
-   Tokens
-   ========================================================================== */
-
-/**
- * Creates an access token.
- *
- * With `options.sessionId` the token is short-lived and tied to a revocable session.
- * Without it, a legacy session-less token is produced exactly as before.
- */
 function signToken(user, options = {}) {
   if (!user || (!user._id && !user.id)) {
     throw new Error('A valid user is required to generate an access token.');
@@ -294,7 +255,6 @@ function signToken(user, options = {}) {
     payload.sid = sessionId;
   }
 
-  // Session-less tokens keep `id` so older code reading it keeps working.
   if (!sessionId || LEGACY_CLAIMS) {
     payload.id = userId;
   }
@@ -334,7 +294,6 @@ function verifyToken(token) {
     throw new InvalidTokenError('Invalid token payload.');
   }
 
-  // New tokens carry only `sub`; legacy tokens carry `id` (and `sub`).
   const userId = payload.id || payload.sub;
 
   if (!isValidObjectId(userId)) {
@@ -353,10 +312,6 @@ function verifyToken(token) {
 
   return payload;
 }
-
-/* ==========================================================================
-   Sessions and refresh-token rotation
-   ========================================================================== */
 
 function getSessionExpiry(now, absoluteExpiresAt) {
   return new Date(
@@ -410,11 +365,6 @@ function buildTokenResponse(user, sessionId, refreshToken) {
   };
 }
 
-/**
- * Starts a new session after a successful login.
- * Returns { token, access_token, refresh_token, expires_in, session_id, csrf_token? }.
- * When `res` is given and AUTH_COOKIES is on, HttpOnly cookies are set too.
- */
 async function issueSession(user, req, res) {
   const userId = String(user._id || user.id);
 
@@ -449,11 +399,6 @@ async function issueSession(user, req, res) {
   return result;
 }
 
-/**
- * Exchanges a refresh token for a new access token and a NEW refresh token.
- * The old refresh token stops working. Presenting an old one again after a short
- * grace period revokes the whole session (token theft protection).
- */
 async function refreshSession(refreshToken, req, res) {
   if (typeof refreshToken !== 'string') {
     throw new AuthError('Refresh token required.', 401, 'refresh_required');
@@ -486,7 +431,6 @@ async function refreshSession(refreshToken, req, res) {
     if (isPrevious) {
       const rotatedAgo = now - new Date(session.rotated_at || 0).getTime();
 
-      // Two tabs refreshing at once: reject the loser but keep the session.
       if (rotatedAgo <= REFRESH_REUSE_GRACE_MS) {
         throw new AuthError(
           'Refresh token was just used. Retry with the latest token.',
@@ -517,7 +461,6 @@ async function refreshSession(refreshToken, req, res) {
 
   const newSecret = randomSecret();
 
-  // Compare-and-swap so only one concurrent request can rotate the token.
   const rotated = await Session.findOneAndUpdate(
     { _id: sessionId, refresh_hash: session.refresh_hash, revoked_at: null },
     {
@@ -563,10 +506,6 @@ async function revokeSession(sessionId, reason = 'logout') {
   return result.modifiedCount > 0;
 }
 
-/**
- * Revokes every session for a user. Without `exceptSessionId` it also invalidates
- * legacy session-less tokens (needs `tokens_valid_after` in the User schema).
- */
 async function revokeAllSessions(userId, { exceptSessionId = null, reason = 'logout_all' } = {}) {
   const filter = { user_id: userId, revoked_at: null };
 
@@ -610,10 +549,6 @@ async function listSessions(userId, currentSessionId = null) {
   }));
 }
 
-/* ==========================================================================
-   Cookies
-   ========================================================================== */
-
 function setAuthCookies(res, tokens) {
   const csrfToken = randomSecret(24);
   const refreshMaxAge = REFRESH_TOKEN_TTL_DAYS * DAY_MS;
@@ -637,7 +572,6 @@ function setAuthCookies(res, tokens) {
     maxAge: refreshMaxAge
   });
 
-  // Readable by the frontend so it can echo the value in X-CSRF-Token.
   res.cookie(COOKIE_NAMES.csrf, csrfToken, {
     ...base,
     httpOnly: false,
@@ -656,14 +590,6 @@ function clearAuthCookies(res) {
   res.clearCookie(COOKIE_NAMES.csrf, { ...base, httpOnly: false, path: '/' });
 }
 
-/* ==========================================================================
-   Authentication middleware
-   ========================================================================== */
-
-/**
- * Loads the user and checks the session and revocation state.
- * Returns { user } on success or { error } with a safe message.
- */
 async function loadAuthenticatedUser(payload) {
   if (!isValidObjectId(payload.id)) {
     return { error: 'User not found or inactive.' };
@@ -704,10 +630,6 @@ async function loadAuthenticatedUser(payload) {
   return { user };
 }
 
-/**
- * Runs the full check for one request. Throws AuthError / jwt errors on failure.
- * Returns null when no credentials were supplied.
- */
 async function resolveAuthentication(req) {
   const credentials = extractToken(req);
 
@@ -772,16 +694,6 @@ async function authenticate(req, res, next) {
   }
 }
 
-/**
- * Optional authentication, explicit behaviour:
- *
- *  - no credentials          -> continue as a guest
- *  - valid credentials       -> req.user and req.auth are set
- *  - expired/invalid/revoked -> continue as a guest, req.authError is set
- *                               ('expired' | 'invalid' | 'revoked' | 'csrf' | 'error')
- *
- * Use optionalAuthStrict on public endpoints where a bad token should be rejected.
- */
 function buildOptionalAuth({ strict }) {
   return async function optionalAuthMiddleware(req, res, next) {
     try {
@@ -818,10 +730,6 @@ function buildOptionalAuth({ strict }) {
 const optionalAuth = buildOptionalAuth({ strict: false });
 const optionalAuthStrict = buildOptionalAuth({ strict: true });
 
-/* ==========================================================================
-   Authorisation middleware
-   ========================================================================== */
-
 function requireRole(...roles) {
   const allowedRoles = roles.map(normalizeRole);
 
@@ -842,13 +750,6 @@ function requireRole(...roles) {
   };
 }
 
-/**
- * Owners and managers (PERMISSION_BYPASS_ROLES) pass every check.
- * Everyone else needs '*' or the specific permission.
- *
- * Staff used to bypass this check entirely. In "audit" mode they still pass but a
- * warning is logged; in "enforce" mode they receive 403.
- */
 function requirePermission(permission) {
   const requiredPermission = String(permission || '').trim();
 
@@ -900,7 +801,7 @@ const requireManager = requireRole(...MANAGER_ROLES);
 const requireOwner = requireRole('owner');
 
 module.exports = {
-  // Existing exports (unchanged names)
+
   signToken,
   verifyToken,
 
@@ -916,21 +817,18 @@ module.exports = {
 
   JWT_SECRET,
 
-  // Sessions, refresh rotation and revocation
   issueSession,
   refreshSession,
   revokeSession,
   revokeAllSessions,
   listSessions,
 
-  // Cookies
   setAuthCookies,
   clearAuthCookies,
   parseCookies,
   passesCsrf,
   COOKIE_NAMES,
 
-  // Optional auth, strict variant
   optionalAuthStrict,
 
   AuthError

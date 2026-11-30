@@ -131,8 +131,6 @@ const UserSchema = new Schema(
       maxlength: 30
     },
 
-    // Customer profile photo. The public URL is safe to return to the client;
-    // storage metadata is retained only for replacing/removing the old file.
     profile_image_url: {
       type: String,
       default: null,
@@ -1229,11 +1227,6 @@ NotificationSchema.index({
   created_at: -1
 });
 
-
-// ============================================
-// NEWSLETTER SUBSCRIBER SCHEMA
-// ============================================
-
 const NewsletterSubscriberSchema = new Schema(
   {
     email: {
@@ -1316,10 +1309,6 @@ NewsletterSubscriberSchema.index({
   status: 1,
   created_at: -1
 });
-
-// ============================================
-// NEWSLETTER CAMPAIGN SCHEMA
-// ============================================
 
 const NewsletterCampaignSchema = new Schema(
   {

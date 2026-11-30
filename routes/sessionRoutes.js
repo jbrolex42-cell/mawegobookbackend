@@ -1,17 +1,5 @@
 'use strict';
 
-/**
- * New, additive endpoints. Mount under /api/auth, for example in routes/index.js:
- *
- *   router.use('/auth', require('./sessionRoutes'));
- *
- *   POST   /api/auth/refresh        exchange a refresh token for new tokens
- *   POST   /api/auth/logout         end the current session
- *   POST   /api/auth/logout-all     end every session for the signed-in user
- *   GET    /api/auth/sessions       list active sessions
- *   DELETE /api/auth/sessions/:id   end one session
- */
-
 const express = require('express');
 
 const {
@@ -85,7 +73,6 @@ router.post('/logout', optionalAuth, async (req, res, next) => {
   try {
     const supplied = readRefreshToken(req);
 
-    // Works even when the access token has already expired.
     const sessionId =
       req.auth?.sessionId ||
       sessionIdFromRefreshToken(supplied?.token);
@@ -133,7 +120,6 @@ router.delete('/sessions/:id', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: 'Invalid session ID.' });
     }
 
-    // Users can only end their own sessions.
     const owned = await Session.exists({
       _id: req.params.id,
       user_id: req.user.id

@@ -154,10 +154,6 @@ function getActor(req) {
     : null;
 }
 
-/**
- * Starts a tracked session (short access token + rotating refresh token).
- * If session storage fails, falls back to a plain access token so login still works.
- */
 async function createAuthTokens(user, req, res) {
   try {
     const session = await issueSession(user, req, res);
@@ -175,10 +171,6 @@ async function createAuthTokens(user, req, res) {
   }
 }
 
-/**
- * Ends every session for a user after a password reset, deactivation or role change.
- * A failure here is logged but never blocks the main action.
- */
 async function endAllSessions(userId, reason) {
   try {
     await revokeAllSessions(userId, { reason });
@@ -481,7 +473,6 @@ exports.resetPassword = async (req, res) => {
       );
     }
 
-    // A reset must sign out every device that used the old password.
     await endAllSessions(resetUser._id, 'password_reset');
 
     return res.status(200).json({
@@ -521,7 +512,7 @@ async function removePreviousProfileImage(user) {
       if (filename) await removeLocalUpload(filename);
     }
   } catch (error) {
-    // A cleanup failure should not undo a successful profile update.
+
     console.error('[Profile image] Previous image cleanup failed:', error.message);
   }
 }
@@ -887,7 +878,6 @@ exports.updateStaff = async (req, res) => {
 
     await user.save();
 
-    // Password change, deactivation or role change ends all of that person's sessions.
     if (
       password !== undefined ||
       is_active === false ||

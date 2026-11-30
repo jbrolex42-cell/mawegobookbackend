@@ -15,10 +15,6 @@ const {
   escapeHtml,
 } = require('../services/newsletterEmailService');
 
-// ============================================================
-// CONFIGURATION
-// ============================================================
-
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const TOKEN_EXPIRY_HOURS = 24;
@@ -36,10 +32,6 @@ const PUBLIC_API_URL = (
 const UNSUBSCRIBE_SECRET =
   process.env.NEWSLETTER_UNSUBSCRIBE_SECRET ||
   process.env.JWT_SECRET;
-
-// ============================================================
-// VALIDATION HELPERS
-// ============================================================
 
 const isValidEmail = (email) => {
   return (
@@ -60,10 +52,6 @@ const isValidObjectId = (id) => {
 const normalizeEmail = (email) => {
   return String(email || '').trim().toLowerCase();
 };
-
-// ============================================================
-// SECURITY HELPERS
-// ============================================================
 
 const validateUnsubscribeSecret = () => {
   if (
@@ -106,10 +94,6 @@ const safeCompare = (first, second) => {
   );
 };
 
-// ============================================================
-// URL HELPERS
-// ============================================================
-
 const verificationUrl = (token) => {
   return `${PUBLIC_API_URL}/newsletter/verify?token=${encodeURIComponent(token)}`;
 };
@@ -117,10 +101,6 @@ const verificationUrl = (token) => {
 const unsubscribeUrl = (token) => {
   return `${PUBLIC_API_URL}/newsletter/unsubscribe?token=${encodeURIComponent(token)}`;
 };
-
-// ============================================================
-// HTML HELPERS
-// ============================================================
 
 const successMessage = (message) => `
   <h2 style="color:#087653;">
@@ -167,10 +147,6 @@ const htmlPage = (content) => `
   </html>
 `;
 
-// ============================================================
-// CAMPAIGN CONTENT PROCESSING
-// ============================================================
-
 const prepareCampaignContent = (content) => {
   const value = String(content || '').trim();
 
@@ -178,16 +154,12 @@ const prepareCampaignContent = (content) => {
     throw new Error('Campaign email content is empty.');
   }
 
-  // Detect HTML supplied by the admin campaign editor.
   const containsHtml = /<[a-z][\s\S]*>/i.test(value);
 
-  // Preserve HTML instead of escaping it.
-  // Plain text is safely escaped before conversion.
   const html = containsHtml
     ? value
     : escapeHtml(value).replace(/\r\n|\r|\n/g, '<br>');
 
-  // Generate a plain-text alternative.
   const text = value
     .replace(/<style[\s\S]*?<\/style>/gi, '')
     .replace(/<script[\s\S]*?<\/script>/gi, '')
@@ -208,10 +180,6 @@ const prepareCampaignContent = (content) => {
     text,
   };
 };
-
-// ============================================================
-// EMAIL LAYOUT HELPERS
-// ============================================================
 
 const createHiddenPreheader = (previewText) => {
   if (!previewText) {
@@ -271,10 +239,6 @@ const createUnsubscribeFooter = (url) => {
     </div>
   `;
 };
-
-// ============================================================
-// EMAIL SENDING HELPERS
-// ============================================================
 
 const sendVerificationEmail = async (subscriber, token) => {
   const url = verificationUrl(token);
@@ -356,11 +320,6 @@ const sendWelcomeEmail = async (subscriber) => {
   });
 };
 
-// ============================================================
-// SUBSCRIBE
-// POST /api/newsletter/subscribe
-// ============================================================
-
 exports.subscribe = async (req, res) => {
   try {
     const email = normalizeEmail(req.body?.email);
@@ -440,11 +399,6 @@ exports.subscribe = async (req, res) => {
   }
 };
 
-// ============================================================
-// VERIFY SUBSCRIPTION
-// GET /api/newsletter/verify?token=...
-// ============================================================
-
 exports.verifySubscription = async (req, res) => {
   try {
     const token = String(req.query.token || '');
@@ -512,11 +466,6 @@ exports.verifySubscription = async (req, res) => {
   }
 };
 
-// ============================================================
-// SHOW UNSUBSCRIBE PAGE
-// GET /api/newsletter/unsubscribe?token=...
-// ============================================================
-
 exports.showUnsubscribe = async (req, res) => {
   try {
     const token = String(req.query.token || '');
@@ -572,11 +521,6 @@ exports.showUnsubscribe = async (req, res) => {
   }
 };
 
-// ============================================================
-// UNSUBSCRIBE
-// POST /api/newsletter/unsubscribe
-// ============================================================
-
 exports.unsubscribe = async (req, res) => {
   try {
     const token = String(req.body?.token || '');
@@ -629,11 +573,6 @@ exports.unsubscribe = async (req, res) => {
   }
 };
 
-// ============================================================
-// NEWSLETTER STATISTICS
-// GET /api/newsletter/admin/stats
-// ============================================================
-
 exports.getStats = async (req, res) => {
   try {
     const [
@@ -678,11 +617,6 @@ exports.getStats = async (req, res) => {
     });
   }
 };
-
-// ============================================================
-// GET SUBSCRIBERS
-// GET /api/newsletter/admin/subscribers
-// ============================================================
 
 exports.getSubscribers = async (req, res) => {
   try {
@@ -764,11 +698,6 @@ exports.getSubscribers = async (req, res) => {
   }
 };
 
-// ============================================================
-// CREATE CAMPAIGN
-// POST /api/newsletter/admin/campaigns
-// ============================================================
-
 exports.createCampaign = async (req, res) => {
   try {
     const subject = String(
@@ -835,11 +764,6 @@ exports.createCampaign = async (req, res) => {
   }
 };
 
-// ============================================================
-// GET CAMPAIGNS
-// GET /api/newsletter/admin/campaigns
-// ============================================================
-
 exports.getCampaigns = async (req, res) => {
   try {
     const page = Math.max(
@@ -889,25 +813,18 @@ exports.getCampaigns = async (req, res) => {
   }
 };
 
-// ============================================================
-// SEND CAMPAIGN
-// POST /api/admin/campaigns/:id/send
-// ============================================================
-
 exports.sendCampaign = async (req, res) => {
   let campaign = null;
 
   try {
     const campaignId = req.params.id;
 
-    // 1. Validate ID.
     if (!isValidObjectId(campaignId)) {
       return res.status(400).json({
         error: 'Invalid campaign ID.',
       });
     }
 
-    // 2. Atomically claim the draft.
     campaign = await NewsletterCampaign.findOneAndUpdate(
       {
         _id: campaignId,
@@ -944,7 +861,6 @@ exports.sendCampaign = async (req, res) => {
       });
     }
 
-    // 3. Validate campaign content.
     const subject = String(
       campaign.subject || ''
     ).trim();
@@ -964,7 +880,6 @@ exports.sendCampaign = async (req, res) => {
       text: campaignText,
     } = prepareCampaignContent(campaign.content);
 
-    // 4. Get active subscribers.
     const subscribers = await NewsletterSubscriber.find({
       status: 'active',
     }).select('email status');
@@ -985,7 +900,6 @@ exports.sendCampaign = async (req, res) => {
       });
     }
 
-    // 5. Initialize recipient count.
     campaign.recipient_count = subscribers.length;
 
     await campaign.save();
@@ -996,7 +910,6 @@ exports.sendCampaign = async (req, res) => {
       subject,
     });
 
-    // 6. Send in batches.
     for (
       let i = 0;
       i < subscribers.length;
@@ -1013,13 +926,10 @@ exports.sendCampaign = async (req, res) => {
 
           const url = unsubscribeUrl(token);
 
-          // Hidden preheader.
           const preheader = createHiddenPreheader(
             previewText
           );
 
-          // Email body.
-          // Subject is deliberately NOT inserted here.
           const emailBody = `
             ${preheader}
 
@@ -1043,8 +953,6 @@ exports.sendCampaign = async (req, res) => {
             url,
           ].join('\n');
 
-          // IMPORTANT:
-          // Send HTML as HTML, not as escaped text.
           await sendNewsletterEmail({
             to: subscriber.email,
             subject,
@@ -1056,7 +964,6 @@ exports.sendCampaign = async (req, res) => {
         })
       );
 
-      // 7. Update delivery results.
       for (const result of results) {
         if (result.status === 'fulfilled') {
           campaign.sent_count += 1;
@@ -1070,7 +977,6 @@ exports.sendCampaign = async (req, res) => {
         }
       }
 
-      // 8. Persist batch progress.
       campaign.last_batch_at = new Date();
 
       await campaign.save();
@@ -1087,7 +993,6 @@ exports.sendCampaign = async (req, res) => {
       });
     }
 
-    // 9. Final campaign status.
     campaign.status =
       campaign.failed_count === 0
         ? 'sent'
@@ -1129,7 +1034,6 @@ exports.sendCampaign = async (req, res) => {
       stack: error.stack,
     });
 
-    // 10. Record campaign failure.
     if (campaign) {
       try {
         campaign.status = 'failed';
