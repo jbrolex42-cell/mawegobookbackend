@@ -1,4 +1,3 @@
-
 'use strict';
 
 const path = require('path');
@@ -19,7 +18,12 @@ const { Setting } = require('./models');
 
 const app = express();
 
+/* =====================================================
+   CONFIGURATION
+===================================================== */
+
 const PORT = Number(process.env.PORT) || 3000;
+
 const NODE_ENV = process.env.NODE_ENV || 'development';
 const IS_PRODUCTION = NODE_ENV === 'production';
 
@@ -27,20 +31,31 @@ const ROOT_PATH = path.join(__dirname, '..');
 const FRONTEND_PATH = path.join(ROOT_PATH, 'frontend');
 const UPLOADS_PATH = path.join(__dirname, 'uploads');
 
-const SHUTDOWN_TIMEOUT = 10000;
-const SLOW_REQUEST_MS = Number(process.env.SLOW_REQUEST_MS) || 2000;
+const SHUTDOWN_TIMEOUT = 15000;
 
-const JSON_BODY_LIMIT = process.env.JSON_BODY_LIMIT || '250kb';
-const ADMIN_JSON_BODY_LIMIT = process.env.ADMIN_JSON_BODY_LIMIT || '10mb';
-const URLENCODED_BODY_LIMIT = process.env.URLENCODED_BODY_LIMIT || '250kb';
+const SLOW_REQUEST_MS =
+  Number(process.env.SLOW_REQUEST_MS) || 2000;
+
+const JSON_BODY_LIMIT =
+  process.env.JSON_BODY_LIMIT || '250kb';
+
+const ADMIN_JSON_BODY_LIMIT =
+  process.env.ADMIN_JSON_BODY_LIMIT || '10mb';
+
+const URLENCODED_BODY_LIMIT =
+  process.env.URLENCODED_BODY_LIMIT || '250kb';
 
 const SETTINGS_CACHE_TTL_MS =
-  Number(process.env.SETTINGS_CACHE_TTL_MS) || 30000;
+  Number(process.env.SETTINGS_CACHE_TTL_MS) || 60000;
 
 const TRUST_PROXY_HOPS =
   process.env.TRUST_PROXY_HOPS !== undefined
     ? Number(process.env.TRUST_PROXY_HOPS)
     : (IS_PRODUCTION || process.env.RENDER === 'true' ? 1 : 0);
+
+/* =====================================================
+   ENVIRONMENT HELPERS
+===================================================== */
 
 function parseList(value) {
   return String(value || '')
@@ -100,6 +115,10 @@ function log(level, message, meta = {}) {
   }
 }
 
+/* =====================================================
+   VALIDATE ENVIRONMENT
+===================================================== */
+
 function validateEnvironment() {
   const requiredVariables = [
     'MONGODB_URI',
@@ -120,7 +139,7 @@ function validateEnvironment() {
       process.env.JWT_SECRET.includes('change-this')
     ) {
       throw new Error(
-        'Production JWT_SECRET must contain at least 32 characters and cannot be a placeholder.'
+        'Production JWT_SECRET must contain at least 32 characters.'
       );
     }
 
@@ -128,32 +147,33 @@ function validateEnvironment() {
       !process.env.ADMIN_PASSWORD ||
       process.env.ADMIN_PASSWORD === 'MawegoAdmin2024!'
     ) {
-      log(
-        'warn',
-        'Configure a strong administrator password.'
-      );
+      log('warn', 'Configure a strong administrator password.');
     }
 
     if (!ALLOWED_ORIGINS.length) {
       log(
         'warn',
-        'CORS_ORIGIN is not configured. Only same-origin browser requests will be allowed.'
+        'CORS_ORIGIN is not configured. Same-origin requests only.'
       );
     }
   }
 
-  if (!Number.isInteger(TRUST_PROXY_HOPS) ||
-      TRUST_PROXY_HOPS < 0 ||
-      TRUST_PROXY_HOPS > 10) {
-    throw new Error(
-      'TRUST_PROXY_HOPS must be an integer between 0 and 10.'
-    );
+  if (
+    !Number.isInteger(TRUST_PROXY_HOPS) ||
+    TRUST_PROXY_HOPS < 0 ||
+    TRUST_PROXY_HOPS > 10
+  ) {
+    throw new Error('Invalid TRUST_PROXY_HOPS configuration.');
   }
 
   if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
     throw new Error('Invalid server PORT configuration.');
   }
 }
+
+/* =====================================================
+   EXPRESS SETTINGS
+===================================================== */
 
 app.disable('x-powered-by');
 
@@ -162,11 +182,28 @@ app.set(
   TRUST_PROXY_HOPS > 0 ? TRUST_PROXY_HOPS : false
 );
 
+/* =====================================================
+   RESPONSE COMPRESSION
+===================================================== */
+
 try {
-  app.use(require('compression')());
-} catch {
-  log('warn', 'Compression package unavailable. Continuing without compression.');
+  const compression = require('compression');
+
+  app.use(compression({
+    level: 6,
+    threshold: 1024,
+    memLevel: 8
+  }));
+
+} catch (error) {
+  log('warn', 'Compression unavailable', {
+    message: error.message
+  });
 }
+
+/* =====================================================
+   REQUEST IDENTIFICATION
+===================================================== */
 
 app.use((req, res, next) => {
   const incoming = req.get('X-Request-Id');
@@ -181,6 +218,10 @@ app.use((req, res, next) => {
   next();
 });
 
+/* =====================================================
+   PERFORMANCE LOGGING
+===================================================== */
+
 app.use((req, res, next) => {
   const startedAt = process.hrtime.bigint();
 
@@ -190,17 +231,22 @@ app.use((req, res, next) => {
 
     const isApi = req.originalUrl.startsWith('/api');
 
+    // Ignore successful fast requests.
     if (
       req.originalUrl.startsWith('/api/health') ||
-      (!isApi && res.statusCode < 400)
+      (
+        res.statusCode < 400 &&
+        (!isApi || durationMs < SLOW_REQUEST_MS)
+      )
     ) {
       return;
     }
 
     const level =
       res.statusCode >= 500 ? 'error' :
-      res.statusCode >= 400 || durationMs >= SLOW_REQUEST_MS ? 'warn' :
-      'info';
+      res.statusCode >= 400 || durationMs >= SLOW_REQUEST_MS
+        ? 'warn'
+        : 'info';
 
     log(level, 'request', {
       requestId: req.id,
@@ -215,6 +261,10 @@ app.use((req, res, next) => {
 
   next();
 });
+
+/* =====================================================
+   SECURITY HEADERS
+===================================================== */
 
 function buildContentSecurityPolicy() {
   const directives = {
@@ -319,6 +369,10 @@ app.use((req, res, next) => {
   next();
 });
 
+/* =====================================================
+   CORS
+===================================================== */
+
 function corsOptionsDelegate(req, callback) {
   const base = {
     credentials: true,
@@ -339,9 +393,7 @@ function corsOptionsDelegate(req, callback) {
       'X-Request-Id'
     ],
 
-    exposedHeaders: [
-      'X-Request-Id'
-    ],
+    exposedHeaders: ['X-Request-Id'],
 
     maxAge: 600
   };
@@ -378,7 +430,7 @@ function corsOptionsDelegate(req, callback) {
       });
     }
   } catch {
-  
+    // Invalid host comparison.
   }
 
   if (!IS_PRODUCTION && ALLOWED_ORIGINS.length === 0) {
@@ -392,6 +444,11 @@ function corsOptionsDelegate(req, callback) {
 }
 
 app.use(cors(corsOptionsDelegate));
+
+/* =====================================================
+   REQUEST BODY PARSING
+   Preserve admin body size limits.
+===================================================== */
 
 app.use(
   '/api/admin',
@@ -412,6 +469,10 @@ app.use(
     limit: URLENCODED_BODY_LIMIT
   })
 );
+
+/* =====================================================
+   RATE LIMITING
+===================================================== */
 
 function createLimiter({
   windowMs,
@@ -521,28 +582,40 @@ app.use(limitWhen(
   trackLimiter
 ));
 
+/* =====================================================
+   UPLOAD DIRECTORY
+===================================================== */
+
 fs.mkdirSync(UPLOADS_PATH, {
   recursive: true
 });
 
-app.use('/api', (req, res, next) => {
-  res.setHeader('Cache-Control', 'no-store');
-  next();
-});
+/* =====================================================
+   UPLOAD STATIC FILES
+===================================================== */
 
 app.use(
   '/uploads',
   express.static(UPLOADS_PATH, {
-    maxAge: IS_PRODUCTION ? '7d' : 0,
+    maxAge: IS_PRODUCTION ? '30d' : 0,
     etag: true,
+    lastModified: true,
     index: false,
-    dotfiles: 'deny'
+    dotfiles: 'deny',
+    fallthrough: true,
+    immutable: false
   })
 );
+
+/* =====================================================
+   HEALTH CHECK
+===================================================== */
 
 app.get('/api/health', (req, res) => {
   const databaseConnected =
     mongoose.connection.readyState === 1;
+
+  res.setHeader('Cache-Control', 'no-store');
 
   return res.status(databaseConnected ? 200 : 503).json({
     success: databaseConnected,
@@ -555,12 +628,21 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+/* =====================================================
+   API ROUTES
+   DO NOT CHANGE THESE ENDPOINT MOUNT POINTS.
+===================================================== */
+
 app.use('/api', require('./routes'));
 
 app.use(
   '/api/receipt-emails',
   require('./routes/receiptEmailRoutes')
 );
+
+/* =====================================================
+   SETTINGS CACHE
+===================================================== */
 
 let settingsCache = {
   value: null,
@@ -585,6 +667,7 @@ async function loadSettings() {
   settingsCache.pending = (async () => {
     try {
       const rows = await Setting.find().lean();
+
       const settings = {};
 
       for (const row of rows) {
@@ -592,6 +675,7 @@ async function loadSettings() {
       }
 
       settingsCache.value = settings;
+
       settingsCache.expiresAt =
         Date.now() + SETTINGS_CACHE_TTL_MS;
 
@@ -616,6 +700,10 @@ async function loadSettings() {
   return settingsCache.pending;
 }
 
+/* =====================================================
+   SETTINGS ENDPOINT
+===================================================== */
+
 app.get('/api/settings', async (req, res, next) => {
   try {
     const settings = await loadSettings();
@@ -635,6 +723,20 @@ app.get('/api/settings', async (req, res, next) => {
   }
 });
 
+/* =====================================================
+   API CACHE DEFAULT
+   Sensitive endpoints remain uncached.
+===================================================== */
+
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+/* =====================================================
+   FRONTEND CACHE HEADERS
+===================================================== */
+
 function setStaticCacheHeaders(res, filePath) {
   if (!IS_PRODUCTION) {
     res.setHeader('Cache-Control', 'no-cache');
@@ -642,26 +744,78 @@ function setStaticCacheHeaders(res, filePath) {
   }
 
   const extension = path.extname(filePath).toLowerCase();
+  const fileName = path.basename(filePath);
 
   if (extension === '.html') {
     res.setHeader('Cache-Control', 'no-cache');
-  } else if (
-    ['.js', '.css', '.json', '.webmanifest'].includes(extension)
-  ) {
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-  } else {
-    res.setHeader('Cache-Control', 'public, max-age=604800');
+    return;
   }
+
+  const isHashedAsset =
+    /[.-][a-f0-9]{8,}[.-]/i.test(fileName);
+
+  if (
+    isHashedAsset &&
+    ['.js', '.css', '.woff', '.woff2'].includes(extension)
+  ) {
+    res.setHeader(
+      'Cache-Control',
+      'public, max-age=31536000, immutable'
+    );
+    return;
+  }
+
+  if (
+    [
+      '.jpg',
+      '.jpeg',
+      '.png',
+      '.webp',
+      '.avif',
+      '.gif',
+      '.svg',
+      '.ico',
+      '.woff',
+      '.woff2',
+      '.ttf'
+    ].includes(extension)
+  ) {
+    res.setHeader(
+      'Cache-Control',
+      'public, max-age=2592000'
+    );
+    return;
+  }
+
+  if (['.js', '.css'].includes(extension)) {
+    res.setHeader('Cache-Control', 'no-cache');
+    return;
+  }
+
+  res.setHeader(
+    'Cache-Control',
+    'public, max-age=3600'
+  );
 }
+
+/* =====================================================
+   FRONTEND STATIC FILES
+===================================================== */
 
 app.use(
   express.static(FRONTEND_PATH, {
     etag: true,
+    lastModified: true,
     index: false,
     dotfiles: 'deny',
+    fallthrough: true,
     setHeaders: setStaticCacheHeaders
   })
 );
+
+/* =====================================================
+   API NOT FOUND
+===================================================== */
 
 app.use('/api', (req, res) => {
   return res.status(404).json({
@@ -669,6 +823,10 @@ app.use('/api', (req, res) => {
     error: 'API endpoint not found'
   });
 });
+
+/* =====================================================
+   FRONTEND FALLBACK
+===================================================== */
 
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -731,6 +889,10 @@ app.use((req, res, next) => {
     }
   );
 });
+
+/* =====================================================
+   ERROR CLASSIFICATION
+===================================================== */
 
 function classifyError(error) {
   const name = error?.name || '';
@@ -841,6 +1003,10 @@ function classifyError(error) {
   };
 }
 
+/* =====================================================
+   GLOBAL ERROR HANDLER
+===================================================== */
+
 app.use((error, req, res, next) => {
   if (res.headersSent) {
     return next(error);
@@ -875,6 +1041,10 @@ app.use((error, req, res, next) => {
   });
 });
 
+/* =====================================================
+   DATABASE INITIALIZATION
+===================================================== */
+
 async function initializeDatabase() {
   log('info', 'Initializing Mawego Bookshop database...');
 
@@ -886,6 +1056,10 @@ async function initializeDatabase() {
 
   log('info', 'Database initialization completed.');
 }
+
+/* =====================================================
+   SERVER AND SHUTDOWN
+===================================================== */
 
 let server = null;
 let shuttingDown = false;
@@ -943,6 +1117,10 @@ async function shutdown(signal, exitCode = 0) {
   }
 }
 
+/* =====================================================
+   PROCESS ERROR HANDLING
+===================================================== */
+
 process.on('unhandledRejection', reason => {
   log('error', 'Unhandled promise rejection', {
     message: reason?.message || String(reason),
@@ -958,6 +1136,10 @@ process.on('uncaughtException', error => {
 
   shutdown('uncaughtException', 1);
 });
+
+/* =====================================================
+   START SERVER
+===================================================== */
 
 async function start() {
   try {
@@ -993,6 +1175,7 @@ async function start() {
       console.log(`Frontend    : ${FRONTEND_PATH}`);
       console.log(`Uploads     : ${UPLOADS_PATH}`);
       console.log(`Proxy hops  : ${TRUST_PROXY_HOPS}`);
+
       console.log(
         `CORS        : ${
           ALLOWED_ORIGINS.length
@@ -1000,9 +1183,13 @@ async function start() {
             : 'same-origin'
         }`
       );
+
       console.log('Database    : Connected');
+      console.log('Compression : Enabled when available');
+      console.log('Caching     : Optimized');
       console.log('API         : Active');
       console.log('Status      : RUNNING');
+
       console.log('========================================');
       console.log('');
     });
@@ -1036,6 +1223,10 @@ async function start() {
     process.exitCode = 1;
   }
 }
+
+/* =====================================================
+   APPLICATION ENTRY
+===================================================== */
 
 if (require.main === module) {
   start();
