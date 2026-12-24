@@ -15,7 +15,7 @@ const fs = require('fs');
 
 const { connectMongo } = require('./config/mongo');
 const { Setting } = require('./models');
-const { optionalAuth } = require('./middleware/authMiddleware');
+const { optionalAuth } = require('./middleware/auth');
 
 const app = express();
 
