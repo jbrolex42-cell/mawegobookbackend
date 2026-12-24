@@ -317,7 +317,6 @@ async function initiateSTKPush({
 
   let token = await getAccessToken();
 
-  // A timeout here does not prove the prompt was not sent.
   const sendPush = (url, options) =>
     fetchWithTimeout(url, options).catch((error) => {
       error.paymentOutcomeUnknown = true;
@@ -337,7 +336,6 @@ async function initiateSTKPush({
     }
   );
 
-  // Refresh once after an authentication failure.
   if (response.status === 401) {
     cachedToken = null;
     tokenExpiresAt = 0;

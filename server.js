@@ -584,7 +584,6 @@ app.use(
   require('./routes/kcbPaymentRoutes')
 );
 
-// Provider callback: public route, protected by its secret URL token.
 app.use(
   '/api/payments/kcb',
   require('./routes/kcbCallbackRoutes')

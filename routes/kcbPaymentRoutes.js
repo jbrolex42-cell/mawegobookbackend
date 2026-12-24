@@ -175,7 +175,6 @@ router.post('/stk-push', async (req, res) => {
       });
     }
 
-    // An existing live request must finish before another is created.
     const activeTransaction = await MpesaTransaction.findOne({
       order_id: order._id,
       provider: 'KCB',
