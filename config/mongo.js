@@ -2,53 +2,25 @@
 
 const mongoose = require('mongoose');
 
-/* =====================================================
-   MONGODB PERFORMANCE CONFIGURATION
-===================================================== */
-
 const CONNECTION_OPTIONS = {
-  // Connection timeout
+
   serverSelectionTimeoutMS: 10000,
-
-  // Socket timeout
   socketTimeoutMS: 45000,
-
-  // Connection pool
   maxPoolSize: Number(process.env.MONGO_MAX_POOL_SIZE) || 30,
   minPoolSize: Number(process.env.MONGO_MIN_POOL_SIZE) || 2,
-
-  // Prevent connections waiting too long for a pool slot
   waitQueueTimeoutMS: 10000,
-
-  // Maintain healthy connections
   heartbeatFrequencyMS: 10000,
-
-  // Retry support
   retryWrites: true,
   retryReads: true,
-
-  // Faster connection monitoring
   connectTimeoutMS: 10000
 };
-
-/* =====================================================
-   MONGOOSE CONFIGURATION
-===================================================== */
 
 mongoose.set('strictQuery', true);
 
 mongoose.set('bufferCommands', true);
 
-/* =====================================================
-   CONNECTION STATE
-===================================================== */
-
 let connectionPromise = null;
 let isDisconnecting = false;
-
-/* =====================================================
-   CONNECT TO MONGODB
-===================================================== */
 
 async function connectMongo() {
   const uri = process.env.MONGODB_URI;
@@ -60,17 +32,14 @@ async function connectMongo() {
     );
   }
 
-  // Already connected.
   if (mongoose.connection.readyState === 1) {
     return mongoose.connection;
   }
 
-  // Avoid duplicate simultaneous connection attempts.
   if (connectionPromise) {
     return connectionPromise;
   }
 
-  // Avoid connecting while disconnecting.
   if (mongoose.connection.readyState === 3 || isDisconnecting) {
     throw new Error(
       'MongoDB is currently disconnecting. Try connecting again shortly.'
@@ -100,10 +69,6 @@ async function connectMongo() {
 
   return connectionPromise;
 }
-
-/* =====================================================
-   DISCONNECT FROM MONGODB
-===================================================== */
 
 async function disconnectMongo() {
   if (mongoose.connection.readyState === 0) {
@@ -136,10 +101,6 @@ async function disconnectMongo() {
   }
 }
 
-/* =====================================================
-   CONNECTION STATUS
-===================================================== */
-
 function isConnected() {
   return mongoose.connection.readyState === 1;
 }
@@ -158,10 +119,6 @@ function getConnectionState() {
 
   return states[mongoose.connection.readyState] || 'unknown';
 }
-
-/* =====================================================
-   CONNECTION MONITORING
-===================================================== */
 
 mongoose.connection.on('connected', () => {
   console.log(
@@ -188,10 +145,6 @@ mongoose.connection.on('error', error => {
   );
 });
 
-/* =====================================================
-   CONNECTION POOL MONITORING
-===================================================== */
-
 mongoose.connection.on('fullsetup', () => {
   console.log(
     '[MONGODB] Replica set connection established.'
@@ -203,10 +156,6 @@ mongoose.connection.on('close', () => {
     '[MONGODB] Connection closed.'
   );
 });
-
-/* =====================================================
-   EXPORTS
-===================================================== */
 
 module.exports = {
   connectMongo,

@@ -1,4 +1,3 @@
-
 'use strict';
 
 const brevoEmail = require('./brevoEmail');

@@ -1,4 +1,3 @@
-
 'use strict';
 
 const mongoose = require('mongoose');
@@ -49,6 +48,14 @@ const MpesaTransactionSchema = new Schema(
       index: true
     },
 
+    provider: {
+      type: String,
+      enum: ['MPESA', 'KCB'],
+      default: 'MPESA',
+      required: true,
+      index: true
+    },
+
     phone: {
       ...trimmedString({ required: true }),
       maxlength: 30
@@ -59,30 +66,49 @@ const MpesaTransactionSchema = new Schema(
     },
 
     account_reference: trimmedString(),
-    merchant_request_id: trimmedString(),
+
+    merchant_request_id: {
+      ...trimmedString(),
+      maxlength: 150,
+      index: true
+    },
 
     checkout_request_id: {
       ...trimmedString(),
+      maxlength: 150,
       unique: true,
       sparse: true
     },
 
     mpesa_receipt: {
       ...trimmedString(),
+      maxlength: 100,
       index: true
     },
 
     status: {
       type: String,
-      enum: ['initiated', 'pending', 'success', 'failed'],
+      enum: [
+        'initiated',
+        'pending',
+        'processing',
+        'success',
+        'failed'
+      ],
       default: 'initiated',
       index: true
     },
 
     result_code: Schema.Types.Mixed,
-    result_description: String,
+
+    result_description: {
+      type: String,
+      trim: true,
+      maxlength: 1000
+    },
 
     request_response: Schema.Types.Mixed,
+
     callback_payload: Schema.Types.Mixed,
 
     completed_at: Date
@@ -103,6 +129,12 @@ MpesaTransactionSchema.index({
   created_at: -1
 });
 
+MpesaTransactionSchema.index({
+  provider: 1,
+  status: 1,
+  created_at: -1
+});
+
 const UserSchema = new Schema(
   {
     email: {
@@ -114,7 +146,12 @@ const UserSchema = new Schema(
       maxlength: 254,
       index: true
     },
-    tokens_valid_after: { type: Date, default: null },
+
+    tokens_valid_after: {
+      type: Date,
+      default: null
+    },
+
     password_hash: {
       type: String,
       required: true,
@@ -650,6 +687,18 @@ const OrderSchema = new Schema(
     points_redeemed_refunded: {
       type: Boolean,
       default: false
+    },
+
+    kcb_payment_lock_id: {
+      type: String,
+      default: null,
+      select: false
+    },
+
+    kcb_payment_lock_expires_at: {
+      type: Date,
+      default: null,
+      select: false
     }
   },
   MODEL_OPTIONS
@@ -802,6 +851,7 @@ const PurchaseOrderSchema = new Schema(
     },
 
     ordered_at: Date,
+
     received_at: Date,
 
     items: {
@@ -846,6 +896,7 @@ const PaymentLogSchema = new Schema(
     },
 
     request_payload: String,
+
     response_payload: String,
 
     status: {
@@ -1390,18 +1441,24 @@ NewsletterCampaignSchema.index({
   created_at: -1
 });
 
-
 const User = registerModel('User', UserSchema);
 const Category = registerModel('Category', CategorySchema);
 const Product = registerModel('Product', ProductSchema);
 const StockLedger = registerModel('StockLedger', StockLedgerSchema);
 const Order = registerModel('Order', OrderSchema);
+
 const MpesaTransaction = registerModel(
   'MpesaTransaction',
   MpesaTransactionSchema
 );
+
 const Supplier = registerModel('Supplier', SupplierSchema);
-const PurchaseOrder = registerModel('PurchaseOrder', PurchaseOrderSchema);
+
+const PurchaseOrder = registerModel(
+  'PurchaseOrder',
+  PurchaseOrderSchema
+);
+
 const PaymentLog = registerModel('PaymentLog', PaymentLogSchema);
 const DeliveryZone = registerModel('DeliveryZone', DeliveryZoneSchema);
 const Setting = registerModel('Setting', SettingSchema);

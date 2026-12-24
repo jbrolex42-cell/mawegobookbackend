@@ -18,10 +18,6 @@ const { Setting } = require('./models');
 
 const app = express();
 
-/* =====================================================
-   CONFIGURATION
-===================================================== */
-
 const PORT = Number(process.env.PORT) || 3000;
 
 const NODE_ENV = process.env.NODE_ENV || 'development';
@@ -52,10 +48,6 @@ const TRUST_PROXY_HOPS =
   process.env.TRUST_PROXY_HOPS !== undefined
     ? Number(process.env.TRUST_PROXY_HOPS)
     : (IS_PRODUCTION || process.env.RENDER === 'true' ? 1 : 0);
-
-/* =====================================================
-   ENVIRONMENT HELPERS
-===================================================== */
 
 function parseList(value) {
   return String(value || '')
@@ -115,10 +107,6 @@ function log(level, message, meta = {}) {
   }
 }
 
-/* =====================================================
-   VALIDATE ENVIRONMENT
-===================================================== */
-
 function validateEnvironment() {
   const requiredVariables = [
     'MONGODB_URI',
@@ -171,20 +159,12 @@ function validateEnvironment() {
   }
 }
 
-/* =====================================================
-   EXPRESS SETTINGS
-===================================================== */
-
 app.disable('x-powered-by');
 
 app.set(
   'trust proxy',
   TRUST_PROXY_HOPS > 0 ? TRUST_PROXY_HOPS : false
 );
-
-/* =====================================================
-   RESPONSE COMPRESSION
-===================================================== */
 
 try {
   const compression = require('compression');
@@ -201,10 +181,6 @@ try {
   });
 }
 
-/* =====================================================
-   REQUEST IDENTIFICATION
-===================================================== */
-
 app.use((req, res, next) => {
   const incoming = req.get('X-Request-Id');
 
@@ -218,10 +194,6 @@ app.use((req, res, next) => {
   next();
 });
 
-/* =====================================================
-   PERFORMANCE LOGGING
-===================================================== */
-
 app.use((req, res, next) => {
   const startedAt = process.hrtime.bigint();
 
@@ -231,7 +203,6 @@ app.use((req, res, next) => {
 
     const isApi = req.originalUrl.startsWith('/api');
 
-    // Ignore successful fast requests.
     if (
       req.originalUrl.startsWith('/api/health') ||
       (
@@ -261,10 +232,6 @@ app.use((req, res, next) => {
 
   next();
 });
-
-/* =====================================================
-   SECURITY HEADERS
-===================================================== */
 
 function buildContentSecurityPolicy() {
   const directives = {
@@ -369,10 +336,6 @@ app.use((req, res, next) => {
   next();
 });
 
-/* =====================================================
-   CORS
-===================================================== */
-
 function corsOptionsDelegate(req, callback) {
   const base = {
     credentials: true,
@@ -430,7 +393,7 @@ function corsOptionsDelegate(req, callback) {
       });
     }
   } catch {
-    // Invalid host comparison.
+
   }
 
   if (!IS_PRODUCTION && ALLOWED_ORIGINS.length === 0) {
@@ -444,11 +407,6 @@ function corsOptionsDelegate(req, callback) {
 }
 
 app.use(cors(corsOptionsDelegate));
-
-/* =====================================================
-   REQUEST BODY PARSING
-   Preserve admin body size limits.
-===================================================== */
 
 app.use(
   '/api/admin',
@@ -469,10 +427,6 @@ app.use(
     limit: URLENCODED_BODY_LIMIT
   })
 );
-
-/* =====================================================
-   RATE LIMITING
-===================================================== */
 
 function createLimiter({
   windowMs,
@@ -582,17 +536,9 @@ app.use(limitWhen(
   trackLimiter
 ));
 
-/* =====================================================
-   UPLOAD DIRECTORY
-===================================================== */
-
 fs.mkdirSync(UPLOADS_PATH, {
   recursive: true
 });
-
-/* =====================================================
-   UPLOAD STATIC FILES
-===================================================== */
 
 app.use(
   '/uploads',
@@ -606,10 +552,6 @@ app.use(
     immutable: false
   })
 );
-
-/* =====================================================
-   HEALTH CHECK
-===================================================== */
 
 app.get('/api/health', (req, res) => {
   const databaseConnected =
@@ -628,11 +570,6 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-/* =====================================================
-   API ROUTES
-   DO NOT CHANGE THESE ENDPOINT MOUNT POINTS.
-===================================================== */
-
 app.use('/api', require('./routes'));
 
 app.use(
@@ -640,9 +577,17 @@ app.use(
   require('./routes/receiptEmailRoutes')
 );
 
-/* =====================================================
-   SETTINGS CACHE
-===================================================== */
+app.use(
+  '/api/payments/kcb',
+  optionalAuth,
+  require('./routes/kcbPaymentRoutes')
+);
+
+// Provider callback: public route, protected by its secret URL token.
+app.use(
+  '/api/payments/kcb',
+  require('./routes/kcbCallbackRoutes')
+);
 
 let settingsCache = {
   value: null,
@@ -700,10 +645,6 @@ async function loadSettings() {
   return settingsCache.pending;
 }
 
-/* =====================================================
-   SETTINGS ENDPOINT
-===================================================== */
-
 app.get('/api/settings', async (req, res, next) => {
   try {
     const settings = await loadSettings();
@@ -723,19 +664,10 @@ app.get('/api/settings', async (req, res, next) => {
   }
 });
 
-/* =====================================================
-   API CACHE DEFAULT
-   Sensitive endpoints remain uncached.
-===================================================== */
-
 app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
-
-/* =====================================================
-   FRONTEND CACHE HEADERS
-===================================================== */
 
 function setStaticCacheHeaders(res, filePath) {
   if (!IS_PRODUCTION) {
@@ -798,10 +730,6 @@ function setStaticCacheHeaders(res, filePath) {
   );
 }
 
-/* =====================================================
-   FRONTEND STATIC FILES
-===================================================== */
-
 app.use(
   express.static(FRONTEND_PATH, {
     etag: true,
@@ -813,20 +741,12 @@ app.use(
   })
 );
 
-/* =====================================================
-   API NOT FOUND
-===================================================== */
-
 app.use('/api', (req, res) => {
   return res.status(404).json({
     success: false,
     error: 'API endpoint not found'
   });
 });
-
-/* =====================================================
-   FRONTEND FALLBACK
-===================================================== */
 
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -889,10 +809,6 @@ app.use((req, res, next) => {
     }
   );
 });
-
-/* =====================================================
-   ERROR CLASSIFICATION
-===================================================== */
 
 function classifyError(error) {
   const name = error?.name || '';
@@ -1003,10 +919,6 @@ function classifyError(error) {
   };
 }
 
-/* =====================================================
-   GLOBAL ERROR HANDLER
-===================================================== */
-
 app.use((error, req, res, next) => {
   if (res.headersSent) {
     return next(error);
@@ -1041,10 +953,6 @@ app.use((error, req, res, next) => {
   });
 });
 
-/* =====================================================
-   DATABASE INITIALIZATION
-===================================================== */
-
 async function initializeDatabase() {
   log('info', 'Initializing Mawego Bookshop database...');
 
@@ -1056,10 +964,6 @@ async function initializeDatabase() {
 
   log('info', 'Database initialization completed.');
 }
-
-/* =====================================================
-   SERVER AND SHUTDOWN
-===================================================== */
 
 let server = null;
 let shuttingDown = false;
@@ -1117,10 +1021,6 @@ async function shutdown(signal, exitCode = 0) {
   }
 }
 
-/* =====================================================
-   PROCESS ERROR HANDLING
-===================================================== */
-
 process.on('unhandledRejection', reason => {
   log('error', 'Unhandled promise rejection', {
     message: reason?.message || String(reason),
@@ -1136,10 +1036,6 @@ process.on('uncaughtException', error => {
 
   shutdown('uncaughtException', 1);
 });
-
-/* =====================================================
-   START SERVER
-===================================================== */
 
 async function start() {
   try {
@@ -1223,10 +1119,6 @@ async function start() {
     process.exitCode = 1;
   }
 }
-
-/* =====================================================
-   APPLICATION ENTRY
-===================================================== */
 
 if (require.main === module) {
   start();
