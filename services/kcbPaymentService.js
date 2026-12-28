@@ -1,7 +1,8 @@
 'use strict';
 
-const REQUEST_TIMEOUT_MS = Number(
-  process.env.KCB_REQUEST_TIMEOUT_MS || 20000
+const REQUEST_TIMEOUT_MS = Math.max(
+  5000,
+  Number(process.env.KCB_REQUEST_TIMEOUT_MS || 20000)
 );
 
 const TOKEN_REFRESH_MARGIN_MS = 60 * 1000;
@@ -17,6 +18,8 @@ class KcbError extends Error {
     this.statusCode = options.statusCode || 502;
     this.providerCode = options.providerCode || null;
     this.providerResponse = options.providerResponse || null;
+    this.paymentOutcomeUnknown =
+      options.paymentOutcomeUnknown || false;
   }
 }
 
@@ -30,6 +33,13 @@ function requiredEnv(name) {
   }
 
   return String(value).trim();
+}
+
+function optionalEnv(name) {
+  const value = process.env[name];
+  return value && String(value).trim()
+    ? String(value).trim()
+    : null;
 }
 
 function getHttpsUrl(name) {
@@ -49,21 +59,18 @@ function getHttpsUrl(name) {
     parsed.protocol !== 'https:' ||
     !parsed.hostname
   ) {
-    throw new Error(`${name} must be a valid HTTPS URL.`);
+    throw new Error(
+      `${name} must be a valid HTTPS URL.`
+    );
   }
 
   return parsed.toString();
 }
 
 function validateConfig() {
-  // KCB OAuth credentials
   requiredEnv('KCB_CLIENT_ID');
   requiredEnv('KCB_CLIENT_SECRET');
 
-  // Merchant configuration
-  requiredEnv('KCB_SHORTCODE');
-
-  // KCB endpoints and callback
   getHttpsUrl('KCB_TOKEN_URL');
   getHttpsUrl('KCB_STK_URL');
   getHttpsUrl('KCB_CALLBACK_URL');
@@ -73,6 +80,16 @@ function validateConfig() {
       'Node.js 18 or later is required for native fetch.'
     );
   }
+
+  const callbackUrl = getHttpsUrl('KCB_CALLBACK_URL');
+
+  if (callbackUrl.length > 50) {
+    throw new Error(
+      'KCB_CALLBACK_URL exceeds the 50-character limit in the KCB specification.'
+    );
+  }
+
+  return true;
 }
 
 async function fetchWithTimeout(url, options = {}) {
@@ -90,14 +107,22 @@ async function fetchWithTimeout(url, options = {}) {
     });
   } catch (error) {
     if (error.name === 'AbortError') {
-      throw new KcbError('KCB request timed out.', {
-        statusCode: 504
-      });
+      throw new KcbError(
+        'KCB request timed out.',
+        {
+          statusCode: 504,
+          paymentOutcomeUnknown: options.paymentRequest === true
+        }
+      );
     }
 
-    throw new KcbError('Unable to connect to KCB.', {
-      statusCode: 502
-    });
+    throw new KcbError(
+      'Unable to connect to KCB.',
+      {
+        statusCode: 502,
+        paymentOutcomeUnknown: options.paymentRequest === true
+      }
+    );
   } finally {
     clearTimeout(timeout);
   }
@@ -106,19 +131,24 @@ async function fetchWithTimeout(url, options = {}) {
 async function readJson(response) {
   const raw = await response.text();
 
-  if (!raw) return {};
+  if (!raw) {
+    return {};
+  }
 
   try {
     return JSON.parse(raw);
   } catch {
     throw new KcbError(
       'KCB returned an invalid response.',
-      { statusCode: 502 }
+      {
+        statusCode: 502,
+        providerCode: String(response.status)
+      }
     );
   }
 }
 
-// Obtain OAuth access token from KCB.
+// Request OAuth access token from KCB.
 async function requestAccessToken() {
   const clientId = requiredEnv('KCB_CLIENT_ID');
   const clientSecret = requiredEnv('KCB_CLIENT_SECRET');
@@ -152,7 +182,12 @@ async function requestAccessToken() {
         providerCode:
           data.error ||
           data.error_description ||
-          String(response.status)
+          String(response.status),
+        providerResponse: {
+          status: response.status,
+          error: data.error || null,
+          error_description: data.error_description || null
+        }
       }
     );
   }
@@ -196,7 +231,7 @@ async function getAccessToken({
   }
 }
 
-// Normalize Kenyan phone numbers.
+// Normalize Kenyan mobile phone numbers.
 function normalizePhone(phone) {
   let value = String(phone || '')
     .trim()
@@ -228,7 +263,7 @@ function normalizePhone(phone) {
   return value;
 }
 
-// KCB requires a positive whole-KES amount.
+// KCB accepts positive whole-KES amounts.
 function normalizeAmount(amount) {
   const value = Number(amount);
 
@@ -246,7 +281,67 @@ function normalizeAmount(amount) {
   return value;
 }
 
-// Extract KCB STK Push response.
+// Construct KCB's documented STK Push payload.
+function buildStkPayload({
+  phoneNumber,
+  amount,
+  invoiceNumber,
+  description
+}) {
+  const phone = normalizePhone(phoneNumber);
+  const kesAmount = normalizeAmount(amount);
+
+  const invoice = String(invoiceNumber || '').trim();
+
+  if (!invoice || invoice.length > 30) {
+    throw new KcbError(
+      'Invoice number must contain 1 to 30 characters.',
+      { statusCode: 400 }
+    );
+  }
+
+  const callbackUrl = getHttpsUrl('KCB_CALLBACK_URL');
+
+  if (callbackUrl.length > 50) {
+    throw new KcbError(
+      'KCB callback URL exceeds 50 characters.',
+      { statusCode: 400 }
+    );
+  }
+
+  const payload = {
+    phoneNumber: phone,
+    amount: String(kesAmount),
+    invoiceNumber: invoice,
+    sharedShortCode: true,
+    callbackUrl,
+    transactionDescription: String(
+      description || 'Bookshop payment'
+    ).slice(0, 30)
+  };
+
+  // These fields are optional in the KCB specification.
+  // Only send them when KCB has confirmed their values.
+  const orgShortCode = optionalEnv('KCB_ORG_SHORT_CODE');
+  const orgPassKey = optionalEnv('KCB_ORG_PASSKEY');
+
+  if (orgShortCode) {
+    payload.orgShortCode = orgShortCode;
+  }
+
+  if (orgPassKey) {
+    payload.orgPassKey = orgPassKey;
+  }
+
+  return {
+    payload,
+    phone,
+    kesAmount,
+    invoice
+  };
+}
+
+// Parse KCB's accepted response.
 function extractStkResponse(data) {
   const response = data?.response || data || {};
   const header = data?.header || {};
@@ -258,26 +353,7 @@ function extractStkResponse(data) {
     ''
   );
 
-  const merchantRequestId =
-    response.MerchantRequestID ||
-    response.merchantRequestID ||
-    response.merchant_request_id ||
-    null;
-
-  const checkoutRequestId =
-    response.CheckoutRequestID ||
-    response.checkoutRequestID ||
-    response.checkout_request_id ||
-    null;
-
-  const accepted =
-    responseCode === '0' ||
-    (
-      responseCode === '' &&
-      String(header.statusCode ?? '') === '0'
-    );
-
-  if (!accepted || !checkoutRequestId) {
+  if (responseCode !== '0') {
     throw new KcbError(
       response.ResponseDescription ||
       response.responseDescription ||
@@ -291,12 +367,26 @@ function extractStkResponse(data) {
     );
   }
 
+  const merchantRequestId =
+    response.MerchantRequestID ||
+    response.merchantRequestID ||
+    response.merchant_request_id ||
+    null;
+
+  const checkoutRequestId =
+    response.CheckoutRequestID ||
+    response.checkoutRequestID ||
+    response.checkout_request_id ||
+    null;
+
   return {
     merchantRequestId: merchantRequestId
       ? String(merchantRequestId)
       : null,
 
-    checkoutRequestId: String(checkoutRequestId),
+    checkoutRequestId: checkoutRequestId
+      ? String(checkoutRequestId)
+      : null,
 
     responseCode,
 
@@ -322,41 +412,17 @@ async function initiateSTKPush({
 }) {
   validateConfig();
 
-  const phone = normalizePhone(phoneNumber);
-  const kesAmount = normalizeAmount(amount);
-
-  const invoice = String(
-    invoiceNumber || ''
-  ).trim();
-
-  if (!invoice || invoice.length > 30) {
-    throw new KcbError(
-      'Invalid payment invoice reference.',
-      { statusCode: 400 }
-    );
-  }
-
-  const callbackUrl = getHttpsUrl(
-    'KCB_CALLBACK_URL'
-  );
-
-  const sharedShortCode =
-    String(
-      process.env.KCB_SHARED_SHORT_CODE || 'true'
-    ).toLowerCase() === 'true';
-
-  const payload = {
-    phoneNumber: phone,
-    amount: String(kesAmount),
-    invoiceNumber: invoice,
-    sharedShortCode,
-    orgShortCode: requiredEnv('KCB_SHORTCODE'),
-    orgPassKey: process.env.KCB_ORG_PASSKEY || '',
-    callbackUrl,
-    transactionDescription: String(
-      description || 'Bookshop payment'
-    ).slice(0, 30)
-  };
+  const {
+    payload,
+    phone,
+    kesAmount,
+    invoice
+  } = buildStkPayload({
+    phoneNumber,
+    amount,
+    invoiceNumber,
+    description
+  });
 
   let token = await getAccessToken();
 
@@ -370,7 +436,8 @@ async function initiateSTKPush({
           'Content-Type': 'application/json',
           Accept: 'application/json'
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        paymentRequest: true
       }
     );
   };
@@ -380,11 +447,14 @@ async function initiateSTKPush({
   try {
     response = await sendPush();
   } catch (error) {
-    error.paymentOutcomeUnknown = true;
+    if (error instanceof KcbError) {
+      error.paymentOutcomeUnknown = true;
+    }
     throw error;
   }
 
-  // Refresh expired token once.
+  // Refresh an expired access token once.
+  // A 401 response means the request was not authorized.
   if (response.status === 401) {
     cachedToken = null;
     tokenExpiresAt = 0;
@@ -396,7 +466,9 @@ async function initiateSTKPush({
     try {
       response = await sendPush();
     } catch (error) {
-      error.paymentOutcomeUnknown = true;
+      if (error instanceof KcbError) {
+        error.paymentOutcomeUnknown = true;
+      }
       throw error;
     }
   }
@@ -406,7 +478,9 @@ async function initiateSTKPush({
   if (!response.ok) {
     throw new KcbError(
       data.message ||
+      data.error_description ||
       data.error ||
+      data.header?.statusDescription ||
       'KCB STK Push request failed.',
       {
         statusCode: 502,
@@ -416,13 +490,22 @@ async function initiateSTKPush({
     );
   }
 
+  const result = extractStkResponse(data);
+
   return {
-    ...extractStkResponse(data),
+    ...result,
     phoneNumber: phone,
     amount: kesAmount,
     invoiceNumber: invoice,
     rawResponse: data
   };
+}
+
+// Clear cached access token when necessary.
+function clearTokenCache() {
+  cachedToken = null;
+  tokenExpiresAt = 0;
+  tokenPromise = null;
 }
 
 module.exports = {
@@ -431,5 +514,8 @@ module.exports = {
   getAccessToken,
   normalizePhone,
   normalizeAmount,
-  initiateSTKPush
+  buildStkPayload,
+  extractStkResponse,
+  initiateSTKPush,
+  clearTokenCache
 };
