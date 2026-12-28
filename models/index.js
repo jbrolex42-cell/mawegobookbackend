@@ -137,12 +137,6 @@ MpesaTransactionSchema.index({
   created_at: -1
 });
 
-/*
-|--------------------------------------------------------------------------
-| USERS
-|--------------------------------------------------------------------------
-*/
-
 const UserSchema = new Schema(
   {
     email: {
@@ -243,12 +237,6 @@ UserSchema.index({
   is_active: 1
 });
 
-/*
-|--------------------------------------------------------------------------
-| CATEGORIES
-|--------------------------------------------------------------------------
-*/
-
 const CategorySchema = new Schema(
   {
     name: {
@@ -312,12 +300,6 @@ CategorySchema.index({
   sort_order: 1,
   name: 1
 });
-
-/*
-|--------------------------------------------------------------------------
-| PRODUCTS
-|--------------------------------------------------------------------------
-*/
 
 const ProductSchema = new Schema(
   {
@@ -448,12 +430,6 @@ ProductSchema.index({
   sku: 'text'
 });
 
-/*
-|--------------------------------------------------------------------------
-| STOCK LEDGER
-|--------------------------------------------------------------------------
-*/
-
 const StockLedgerSchema = new Schema(
   {
     product_id: {
@@ -518,12 +494,6 @@ StockLedgerSchema.index({
   reference_id: 1
 });
 
-/*
-|--------------------------------------------------------------------------
-| ORDER ITEMS
-|--------------------------------------------------------------------------
-*/
-
 const OrderItemSchema = new Schema(
   {
     product_id: {
@@ -563,12 +533,6 @@ const OrderItemSchema = new Schema(
     _id: false
   }
 );
-
-/*
-|--------------------------------------------------------------------------
-| ORDERS
-|--------------------------------------------------------------------------
-*/
 
 const OrderSchema = new Schema(
   {
@@ -762,12 +726,6 @@ OrderSchema.index({
   created_at: -1
 });
 
-/*
-|--------------------------------------------------------------------------
-| SUPPLIERS
-|--------------------------------------------------------------------------
-*/
-
 const SupplierSchema = new Schema(
   {
     name: {
@@ -823,12 +781,6 @@ SupplierSchema.index({
   name: 1
 });
 
-/*
-|--------------------------------------------------------------------------
-| PURCHASE ORDER ITEMS
-|--------------------------------------------------------------------------
-*/
-
 const PurchaseOrderItemSchema = new Schema(
   {
     product_id: {
@@ -860,12 +812,6 @@ const PurchaseOrderItemSchema = new Schema(
     _id: true
   }
 );
-
-/*
-|--------------------------------------------------------------------------
-| PURCHASE ORDERS
-|--------------------------------------------------------------------------
-*/
 
 const PurchaseOrderSchema = new Schema(
   {
@@ -933,12 +879,6 @@ PurchaseOrderSchema.index({
   created_at: -1
 });
 
-/*
-|--------------------------------------------------------------------------
-| PAYMENT LOGS
-|--------------------------------------------------------------------------
-*/
-
 const PaymentLogSchema = new Schema(
   {
     order_id: {
@@ -980,12 +920,6 @@ PaymentLogSchema.index({
   created_at: -1
 });
 
-/*
-|--------------------------------------------------------------------------
-| DELIVERY ZONES
-|--------------------------------------------------------------------------
-*/
-
 const DeliveryZoneSchema = new Schema(
   {
     name: {
@@ -1014,12 +948,6 @@ DeliveryZoneSchema.index({
   name: 1
 });
 
-/*
-|--------------------------------------------------------------------------
-| SETTINGS
-|--------------------------------------------------------------------------
-*/
-
 const SettingSchema = new Schema(
   {
     key: {
@@ -1042,12 +970,6 @@ const SettingSchema = new Schema(
     versionKey: false
   }
 );
-
-/*
-|--------------------------------------------------------------------------
-| EXPENSES
-|--------------------------------------------------------------------------
-*/
 
 const ExpenseSchema = new Schema(
   {
@@ -1090,12 +1012,6 @@ ExpenseSchema.index({
   category: 1,
   expense_date: -1
 });
-
-/*
-|--------------------------------------------------------------------------
-| ACTIVITY LOGS
-|--------------------------------------------------------------------------
-*/
 
 const ActivityLogSchema = new Schema(
   {
@@ -1140,12 +1056,6 @@ ActivityLogSchema.index({
 ActivityLogSchema.index({
   created_at: -1
 });
-
-/*
-|--------------------------------------------------------------------------
-| POINTS LEDGER
-|--------------------------------------------------------------------------
-*/
 
 const PointsLedgerSchema = new Schema(
   {
@@ -1198,12 +1108,6 @@ PointsLedgerSchema.index({
   user_id: 1,
   created_at: -1
 });
-
-/*
-|--------------------------------------------------------------------------
-| PROMO CODES
-|--------------------------------------------------------------------------
-*/
 
 const PromoCodeSchema = new Schema(
   {
@@ -1293,12 +1197,6 @@ PromoCodeSchema.index({
   expires_at: 1
 });
 
-/*
-|--------------------------------------------------------------------------
-| NOTIFICATIONS
-|--------------------------------------------------------------------------
-*/
-
 const NotificationSchema = new Schema(
   {
     audience: {
@@ -1381,12 +1279,6 @@ NotificationSchema.index({
   order_id: 1,
   created_at: -1
 });
-
-/*
-|--------------------------------------------------------------------------
-| NEWSLETTER SUBSCRIBERS
-|--------------------------------------------------------------------------
-*/
 
 const NewsletterSubscriberSchema = new Schema(
   {
@@ -1471,12 +1363,6 @@ NewsletterSubscriberSchema.index({
   created_at: -1
 });
 
-/*
-|--------------------------------------------------------------------------
-| NEWSLETTER CAMPAIGNS
-|--------------------------------------------------------------------------
-*/
-
 const NewsletterCampaignSchema = new Schema(
   {
     subject: {
@@ -1557,12 +1443,6 @@ NewsletterCampaignSchema.index({
   created_at: -1
 });
 
-/*
-|--------------------------------------------------------------------------
-| REGISTER MODELS
-|--------------------------------------------------------------------------
-*/
-
 const User = registerModel('User', UserSchema);
 const Category = registerModel('Category', CategorySchema);
 const Product = registerModel('Product', ProductSchema);
@@ -1599,12 +1479,6 @@ const NewsletterCampaign = registerModel(
   'NewsletterCampaign',
   NewsletterCampaignSchema
 );
-
-/*
-|--------------------------------------------------------------------------
-| EXPORT MODELS
-|--------------------------------------------------------------------------
-*/
 
 module.exports = {
   User,

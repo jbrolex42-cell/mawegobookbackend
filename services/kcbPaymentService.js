@@ -128,7 +128,7 @@ async function fetchWithTimeout(url, options = {}) {
   }
 }
 
-async function readJson(response) {
+async function readJson(response, stage) {
   const raw = await response.text();
 
   if (!raw) {
@@ -139,16 +139,22 @@ async function readJson(response) {
     return JSON.parse(raw);
   } catch {
     throw new KcbError(
-      'KCB returned an invalid response.',
+      `KCB returned a non-JSON response during ${stage}.`,
       {
         statusCode: 502,
-        providerCode: String(response.status)
+        providerCode: String(response.status),
+        providerResponse: {
+          stage,
+          httpStatus: response.status,
+          contentType: response.headers.get('content-type'),
+          responsePreview: raw.slice(0, 500)
+        },
+        paymentOutcomeUnknown: stage === 'STK Push'
       }
     );
   }
 }
 
-// Request OAuth access token from KCB.
 async function requestAccessToken() {
   const clientId = requiredEnv('KCB_CLIENT_ID');
   const clientSecret = requiredEnv('KCB_CLIENT_SECRET');
@@ -172,7 +178,7 @@ async function requestAccessToken() {
     }
   );
 
-  const data = await readJson(response);
+  const data = await readJson(response, 'OAuth token request');
 
   if (!response.ok || !data.access_token) {
     throw new KcbError(
@@ -464,7 +470,7 @@ async function initiateSTKPush({
     }
   }
 
-  const data = await readJson(response);
+  const data = await readJson(response, 'STK Push');
 
   if (!response.ok) {
     throw new KcbError(
