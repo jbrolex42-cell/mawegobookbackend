@@ -293,7 +293,7 @@ async function initiateSTKPush({
 
   const invoice = String(invoiceNumber || '').trim();
 
-  if (!invoice || invoice.length > 80) {
+  if (!invoice || invoice.length > 30) {
     throw new KcbError('Invalid payment invoice reference.', {
       statusCode: 400
     });
@@ -312,7 +312,7 @@ async function initiateSTKPush({
     callbackUrl,
     transactionDescription: String(
       description || 'Bookshop payment'
-    ).slice(0, 13)
+    ).slice(0, 30)
   };
 
   let token = await getAccessToken();

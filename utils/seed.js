@@ -19,7 +19,7 @@ const {
 const { slugify } = require('./helpers');
 
 const ALL_CATEGORIES = [
-  // GENERAL BOOKSHOP CATEGORIES
+
   {
     name: 'Textbooks',
     slug: 'textbooks',
@@ -123,7 +123,6 @@ const ALL_CATEGORIES = [
     sort_order: 17
   },
 
-  // BUILDING, CONSTRUCTION AND CIVIL ENGINEERING
   {
     name: 'Building & Construction',
     slug: 'building-construction',
@@ -155,7 +154,6 @@ const ALL_CATEGORIES = [
     sort_order: 22
   },
 
-  // ENGINEERING AND INDUSTRIAL TECHNOLOGY
   {
     name: 'Automotive & Motor Vehicle Technology',
     slug: 'automotive-motor-vehicle',
@@ -199,7 +197,6 @@ const ALL_CATEGORIES = [
     sort_order: 29
   },
 
-  // FASHION, BEAUTY AND CREATIVE ARTS
   {
     name: 'Fashion, Textile & Garment Technology',
     slug: 'fashion-textile-garment-technology',
@@ -225,7 +222,6 @@ const ALL_CATEGORIES = [
     sort_order: 33
   },
 
-  // FOOD AND HOSPITALITY
   {
     name: 'Food Science & Technology',
     slug: 'food-science-technology',
@@ -239,7 +235,6 @@ const ALL_CATEGORIES = [
     sort_order: 35
   },
 
-  // AGRICULTURE AND NATURAL RESOURCES
   {
     name: 'Animal Health & Veterinary Studies',
     slug: 'animal-health-veterinary',
@@ -271,7 +266,6 @@ const ALL_CATEGORIES = [
     sort_order: 40
   },
 
-  // APPLIED AND NATURAL SCIENCES
   {
     name: 'Applied Sciences & Laboratory Technology',
     slug: 'applied-sciences-laboratory',
@@ -297,7 +291,6 @@ const ALL_CATEGORIES = [
     sort_order: 44
   },
 
-  // BUSINESS, ADMINISTRATION AND LOGISTICS
   {
     name: 'Procurement & Supply Chain Management',
     slug: 'procurement-supply-chain',
@@ -341,7 +334,6 @@ const ALL_CATEGORIES = [
     sort_order: 51
   },
 
-  // SOCIAL AND INFORMATION STUDIES
   {
     name: 'Social Work & Community Development',
     slug: 'social-work-community-development',
@@ -368,14 +360,8 @@ const ALL_CATEGORIES = [
   }
 ];
 
-// ======================================================
-// SAMPLE PRODUCTS
-// Prices and costs are in Kenyan Shillings (KES).
-// These are demonstration products and stock quantities.
-// ======================================================
-
 const PRODUCTS = [
-  // TEXTBOOKS
+
   {
     sku: 'TB-MATH-F1',
     name: 'Secondary Mathematics Form 1',
@@ -413,7 +399,6 @@ const PRODUCTS = [
     desc: 'Chemistry textbook for Form 4 students.'
   },
 
-  // STORYBOOKS
   {
     sku: 'ST-RIVER',
     name: 'The River and the Source',
@@ -442,7 +427,6 @@ const PRODUCTS = [
     desc: 'Literary fiction reading book.'
   },
 
-  // STATIONERY
   {
     sku: 'STN-EXB-A4',
     name: 'A4 Exercise Book 200 Pages',
@@ -480,7 +464,6 @@ const PRODUCTS = [
     desc: 'Document storage file.'
   },
 
-  // REVISION GUIDES
   {
     sku: 'REV-KCSE-MATH',
     name: 'KCSE Mathematics Revision Guide',
@@ -509,7 +492,6 @@ const PRODUCTS = [
     desc: 'Biology revision questions and study notes.'
   },
 
-  // CHILDREN AND EARLY LEARNING
   {
     sku: 'CH-ABC',
     name: 'My First ABC Book',
@@ -538,7 +520,6 @@ const PRODUCTS = [
     desc: 'Creative colouring activity book.'
   },
 
-  // RELIGIOUS AND SPIRITUAL
   {
     sku: 'REL-BIBLE',
     name: 'Holy Bible NIV',
@@ -558,7 +539,6 @@ const PRODUCTS = [
     desc: 'Daily inspirational and devotional reading.'
   },
 
-  // GENERAL INTEREST
   {
     sku: 'GEN-BIOGRAPHY',
     name: 'African Leaders and Biographies',
@@ -578,7 +558,6 @@ const PRODUCTS = [
     desc: 'Personal growth and motivational reading.'
   },
 
-  // TVET
   {
     sku: 'TVET-ELEC-1',
     name: 'Electrical Installation Level 5 Module',
@@ -598,7 +577,6 @@ const PRODUCTS = [
     desc: 'Plumbing and pipe installation training guide.'
   },
 
-  // ENGINEERING
   {
     sku: 'ENG-MECH',
     name: 'Introduction to Mechanical Engineering',
@@ -618,7 +596,6 @@ const PRODUCTS = [
     desc: 'Electrical engineering principles and applications.'
   },
 
-  // ICT AND COMPUTING
   {
     sku: 'ICT-PYTHON',
     name: 'Introduction to Python Programming',
@@ -647,7 +624,6 @@ const PRODUCTS = [
     desc: 'HTML, CSS and JavaScript fundamentals.'
   },
 
-  // BUSINESS AND ACCOUNTING
   {
     sku: 'BUS-ACC-1',
     name: 'Financial Accounting for Colleges',
@@ -676,7 +652,6 @@ const PRODUCTS = [
     desc: 'Basic economic principles and concepts.'
   },
 
-  // HEALTH SCIENCES
   {
     sku: 'HEA-NUR-1',
     name: 'Fundamentals of Nursing Practice',
@@ -696,7 +671,6 @@ const PRODUCTS = [
     desc: 'Introductory anatomy and physiology textbook.'
   },
 
-  // AGRICULTURE
   {
     sku: 'AGR-CROP',
     name: 'Principles of Crop Production',
@@ -716,7 +690,6 @@ const PRODUCTS = [
     desc: 'Livestock management and animal production.'
   },
 
-  // HOSPITALITY
   {
     sku: 'HOS-FOOD',
     name: 'Food Production and Preparation',
