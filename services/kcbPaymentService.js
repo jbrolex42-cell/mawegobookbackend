@@ -24,13 +24,14 @@ function requiredEnv(name) {
   const value = process.env[name];
 
   if (!value || !String(value).trim()) {
-    throw new Error(`Missing required environment variable: ${name}`);
+    throw new Error(
+      `Missing required environment variable: ${name}`
+    );
   }
 
   return String(value).trim();
 }
 
-// Validate URLs individually so we know exactly what is wrong.
 function getHttpsUrl(name) {
   const value = requiredEnv(name);
 
@@ -44,22 +45,25 @@ function getHttpsUrl(name) {
     );
   }
 
-  if (parsed.protocol !== 'https:') {
-    throw new Error(`${name} must use HTTPS.`);
-  }
-
-  if (!parsed.hostname) {
-    throw new Error(`${name} must contain a hostname.`);
+  if (
+    parsed.protocol !== 'https:' ||
+    !parsed.hostname
+  ) {
+    throw new Error(`${name} must be a valid HTTPS URL.`);
   }
 
   return parsed.toString();
 }
 
 function validateConfig() {
-  requiredEnv('KCB_CONSUMER_KEY');
-  requiredEnv('KCB_CONSUMER_SECRET');
+  // KCB OAuth credentials
+  requiredEnv('KCB_CLIENT_ID');
+  requiredEnv('KCB_CLIENT_SECRET');
+
+  // Merchant configuration
   requiredEnv('KCB_SHORTCODE');
 
+  // KCB endpoints and callback
   getHttpsUrl('KCB_TOKEN_URL');
   getHttpsUrl('KCB_STK_URL');
   getHttpsUrl('KCB_CALLBACK_URL');
@@ -107,18 +111,20 @@ async function readJson(response) {
   try {
     return JSON.parse(raw);
   } catch {
-    throw new KcbError('KCB returned an invalid response.', {
-      statusCode: 502
-    });
+    throw new KcbError(
+      'KCB returned an invalid response.',
+      { statusCode: 502 }
+    );
   }
 }
 
+// Obtain OAuth access token from KCB.
 async function requestAccessToken() {
-  const key = requiredEnv('KCB_CONSUMER_KEY');
-  const secret = requiredEnv('KCB_CONSUMER_SECRET');
+  const clientId = requiredEnv('KCB_CLIENT_ID');
+  const clientSecret = requiredEnv('KCB_CLIENT_SECRET');
 
   const credentials = Buffer
-    .from(`${key}:${secret}`)
+    .from(`${clientId}:${clientSecret}`)
     .toString('base64');
 
   const response = await fetchWithTimeout(
@@ -139,10 +145,16 @@ async function requestAccessToken() {
   const data = await readJson(response);
 
   if (!response.ok || !data.access_token) {
-    throw new KcbError('KCB authentication failed.', {
-      statusCode: 502,
-      providerCode: data.error || data.error_description || null
-    });
+    throw new KcbError(
+      'KCB authentication failed.',
+      {
+        statusCode: 502,
+        providerCode:
+          data.error ||
+          data.error_description ||
+          String(response.status)
+      }
+    );
   }
 
   const expiresIn = Math.max(
@@ -151,13 +163,18 @@ async function requestAccessToken() {
   );
 
   cachedToken = data.access_token;
+
   tokenExpiresAt =
-    Date.now() + (expiresIn * 1000) - TOKEN_REFRESH_MARGIN_MS;
+    Date.now() +
+    (expiresIn * 1000) -
+    TOKEN_REFRESH_MARGIN_MS;
 
   return cachedToken;
 }
 
-async function getAccessToken({ forceRefresh = false } = {}) {
+async function getAccessToken({
+  forceRefresh = false
+} = {}) {
   if (
     !forceRefresh &&
     cachedToken &&
@@ -166,7 +183,9 @@ async function getAccessToken({ forceRefresh = false } = {}) {
     return cachedToken;
   }
 
-  if (tokenPromise) return tokenPromise;
+  if (tokenPromise) {
+    return tokenPromise;
+  }
 
   tokenPromise = requestAccessToken();
 
@@ -177,13 +196,19 @@ async function getAccessToken({ forceRefresh = false } = {}) {
   }
 }
 
+// Normalize Kenyan phone numbers.
 function normalizePhone(phone) {
   let value = String(phone || '')
     .trim()
     .replace(/[^\d+]/g, '');
 
-  if (value.startsWith('+')) value = value.slice(1);
-  if (value.startsWith('00254')) value = value.slice(2);
+  if (value.startsWith('+')) {
+    value = value.slice(1);
+  }
+
+  if (value.startsWith('00254')) {
+    value = value.slice(2);
+  }
 
   if (/^0[17]\d{8}$/.test(value)) {
     value = `254${value.slice(1)}`;
@@ -194,14 +219,16 @@ function normalizePhone(phone) {
   }
 
   if (!/^254[17]\d{8}$/.test(value)) {
-    throw new KcbError('Enter a valid Kenyan mobile number.', {
-      statusCode: 400
-    });
+    throw new KcbError(
+      'Enter a valid Kenyan mobile number.',
+      { statusCode: 400 }
+    );
   }
 
   return value;
 }
 
+// KCB requires a positive whole-KES amount.
 function normalizeAmount(amount) {
   const value = Number(amount);
 
@@ -219,6 +246,7 @@ function normalizeAmount(amount) {
   return value;
 }
 
+// Extract KCB STK Push response.
 function extractStkResponse(data) {
   const response = data?.response || data || {};
   const header = data?.header || {};
@@ -269,6 +297,7 @@ function extractStkResponse(data) {
       : null,
 
     checkoutRequestId: String(checkoutRequestId),
+
     responseCode,
 
     responseDescription:
@@ -284,6 +313,7 @@ function extractStkResponse(data) {
   };
 }
 
+// Initiate KCB M-PESA Express STK Push.
 async function initiateSTKPush({
   phoneNumber,
   amount,
@@ -295,22 +325,31 @@ async function initiateSTKPush({
   const phone = normalizePhone(phoneNumber);
   const kesAmount = normalizeAmount(amount);
 
-  const invoice = String(invoiceNumber || '').trim();
+  const invoice = String(
+    invoiceNumber || ''
+  ).trim();
 
   if (!invoice || invoice.length > 30) {
-    throw new KcbError('Invalid payment invoice reference.', {
-      statusCode: 400
-    });
+    throw new KcbError(
+      'Invalid payment invoice reference.',
+      { statusCode: 400 }
+    );
   }
 
-  const callbackUrl = getHttpsUrl('KCB_CALLBACK_URL');
+  const callbackUrl = getHttpsUrl(
+    'KCB_CALLBACK_URL'
+  );
+
+  const sharedShortCode =
+    String(
+      process.env.KCB_SHARED_SHORT_CODE || 'true'
+    ).toLowerCase() === 'true';
 
   const payload = {
     phoneNumber: phone,
     amount: String(kesAmount),
     invoiceNumber: invoice,
-    sharedShortCode:
-      String(process.env.KCB_SHARED_SHORT_CODE || 'true') === 'true',
+    sharedShortCode,
     orgShortCode: requiredEnv('KCB_SHORTCODE'),
     orgPassKey: process.env.KCB_ORG_PASSKEY || '',
     callbackUrl,
@@ -321,39 +360,45 @@ async function initiateSTKPush({
 
   let token = await getAccessToken();
 
-  const sendPush = (options) =>
-    fetchWithTimeout(getHttpsUrl('KCB_STK_URL'), options).catch(
-      (error) => {
-        error.paymentOutcomeUnknown = true;
-        throw error;
+  const sendPush = async () => {
+    return fetchWithTimeout(
+      getHttpsUrl('KCB_STK_URL'),
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify(payload)
       }
     );
+  };
 
-  let response = await sendPush({
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json'
-    },
-    body: JSON.stringify(payload)
-  });
+  let response;
 
+  try {
+    response = await sendPush();
+  } catch (error) {
+    error.paymentOutcomeUnknown = true;
+    throw error;
+  }
+
+  // Refresh expired token once.
   if (response.status === 401) {
     cachedToken = null;
     tokenExpiresAt = 0;
 
-    token = await getAccessToken({ forceRefresh: true });
-
-    response = await sendPush({
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json'
-      },
-      body: JSON.stringify(payload)
+    token = await getAccessToken({
+      forceRefresh: true
     });
+
+    try {
+      response = await sendPush();
+    } catch (error) {
+      error.paymentOutcomeUnknown = true;
+      throw error;
+    }
   }
 
   const data = await readJson(response);
