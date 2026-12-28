@@ -18,13 +18,6 @@ const ACTIVE_STATUSES = [
   'pending'
 ];
 
-const TRANSACTION_STATUSES = [
-  'initiated',
-  'pending',
-  'success',
-  'failed'
-];
-
 const CALLBACK_SUCCESS_CODE = 0;
 
 function isValidObjectId(value) {
@@ -162,7 +155,6 @@ async function logPayment(
       status: status || null
     });
   } catch (error) {
-    
     logError('Payment log write failed', error);
   }
 }
@@ -170,6 +162,7 @@ async function logPayment(
 async function findActiveTransaction(orderId) {
   return MpesaTransaction.findOne({
     order_id: orderId,
+    provider: PROVIDER,
     status: {
       $in: ACTIVE_STATUSES
     }
@@ -178,7 +171,7 @@ async function findActiveTransaction(orderId) {
       created_at: -1
     })
     .select(
-      '_id order_id status checkout_request_id merchant_request_id amount_kes phone created_at'
+      '_id order_id provider status checkout_request_id merchant_request_id amount_kes phone created_at'
     );
 }
 
@@ -212,6 +205,25 @@ async function setTransactionPending(
   await transaction.save();
 }
 
+async function findCallbackTransaction(
+  checkoutRequestId,
+  merchantRequestId
+) {
+  const query = {
+    provider: PROVIDER
+  };
+
+  if (checkoutRequestId) {
+    query.checkout_request_id = checkoutRequestId;
+  } else if (merchantRequestId) {
+    query.merchant_request_id = merchantRequestId;
+  } else {
+    return null;
+  }
+
+  return MpesaTransaction.findOne(query);
+}
+
 function callbackMetadata(callback) {
   const items = callback?.CallbackMetadata?.Item;
 
@@ -220,10 +232,7 @@ function callbackMetadata(callback) {
   }
 
   return items.reduce((result, item) => {
-    if (
-      item &&
-      typeof item.Name === 'string'
-    ) {
+    if (item && typeof item.Name === 'string') {
       result[item.Name] = item.Value;
     }
 
@@ -236,7 +245,9 @@ function getCallbackBody(req) {
 }
 
 function validateCallbackMetadata(metadata) {
-  const receipt = normalizeString(metadata.MpesaReceiptNumber);
+  const receipt = normalizeString(
+    metadata.MpesaReceiptNumber
+  );
 
   const amount = normalizeAmount(metadata.Amount);
 
@@ -272,12 +283,38 @@ function validateCallbackMetadata(metadata) {
   };
 }
 
+async function flagTransactionForReview(
+  transaction,
+  description,
+  eventType,
+  payload
+) {
+  transaction.status = 'pending';
+  transaction.result_description = description;
+  transaction.callback_payload = payload;
+
+  await transaction.save();
+
+  await logPayment(
+    transaction.order_id,
+    eventType,
+    {
+      transaction_id: String(transaction._id),
+      checkout_request_id:
+        transaction.checkout_request_id || null,
+      merchant_request_id:
+        transaction.merchant_request_id || null
+    },
+    payload,
+    'review_required'
+  );
+}
+
 exports.initiateStk = async (req, res) => {
   let transaction = null;
 
   try {
     const orderId = normalizeString(req.body?.order_id);
-
     const suppliedPhone = normalizePhone(req.body?.phone);
 
     if (!isValidObjectId(orderId)) {
@@ -397,7 +434,9 @@ exports.initiateStk = async (req, res) => {
             id: String(activeTransaction._id),
             status: activeTransaction.status,
             checkout_request_id:
-              activeTransaction.checkout_request_id || null
+              activeTransaction.checkout_request_id || null,
+            merchant_request_id:
+              activeTransaction.merchant_request_id || null
           }
         }
       );
@@ -405,6 +444,7 @@ exports.initiateStk = async (req, res) => {
 
     transaction = await MpesaTransaction.create({
       order_id: order._id,
+      provider: PROVIDER,
       phone: suppliedPhone,
       amount_kes: amount,
       account_reference: orderNumber,
@@ -472,7 +512,7 @@ exports.initiateStk = async (req, res) => {
       result.merchantRequestId
     );
 
-    if (!checkoutRequestId || !merchantRequestId) {
+    if (!checkoutRequestId && !merchantRequestId) {
       const error = new Error(
         'Safaricom response did not include valid request identifiers.'
       );
@@ -482,9 +522,14 @@ exports.initiateStk = async (req, res) => {
       throw error;
     }
 
-    transaction.checkout_request_id = checkoutRequestId;
-    transaction.merchant_request_id = merchantRequestId;
+    transaction.checkout_request_id =
+      checkoutRequestId || null;
+
+    transaction.merchant_request_id =
+      merchantRequestId || null;
+
     transaction.status = 'pending';
+
     transaction.result_description =
       result.responseDescription ||
       'STK Push request accepted.';
@@ -492,6 +537,11 @@ exports.initiateStk = async (req, res) => {
     transaction.request_response = result;
 
     await transaction.save();
+
+    order.payment_reference =
+      checkoutRequestId || merchantRequestId;
+
+    await order.save();
 
     await logPayment(
       order._id,
@@ -512,8 +562,8 @@ exports.initiateStk = async (req, res) => {
         'M-Pesa payment request sent. Please check your phone and enter your PIN.',
       pending: true,
       transaction_id: String(transaction._id),
-      checkout_request_id: checkoutRequestId,
-      merchant_request_id: merchantRequestId,
+      checkout_request_id: checkoutRequestId || null,
+      merchant_request_id: merchantRequestId || null,
       amount,
       phone: suppliedPhone
     });
@@ -551,7 +601,9 @@ exports.initiateStk = async (req, res) => {
               'Your payment request may have reached Safaricom. Check your phone and do not submit another payment until its status is confirmed.',
             transaction_id: String(transaction._id),
             checkout_request_id:
-              transaction.checkout_request_id || null
+              transaction.checkout_request_id || null,
+            merchant_request_id:
+              transaction.merchant_request_id || null
           });
         }
 
@@ -612,10 +664,14 @@ exports.callback = async (req, res) => {
     callback.CheckoutRequestID
   );
 
-  if (!checkoutRequestId) {
+  const merchantRequestId = normalizeString(
+    callback.MerchantRequestID
+  );
+
+  if (!checkoutRequestId && !merchantRequestId) {
     await logPayment(
       null,
-      'callback_missing_checkout_id',
+      'callback_missing_request_ids',
       null,
       callback,
       'invalid'
@@ -623,31 +679,33 @@ exports.callback = async (req, res) => {
 
     return callbackAck(
       res,
-      'Missing checkout request identifier acknowledged.'
+      'Missing request identifiers acknowledged.'
     );
   }
 
   let transaction = null;
 
   try {
-    transaction = await MpesaTransaction.findOne({
-      checkout_request_id: checkoutRequestId
-    });
+    transaction = await findCallbackTransaction(
+      checkoutRequestId,
+      merchantRequestId
+    );
 
     if (!transaction) {
       await logPayment(
         null,
-        'callback_unknown_transaction',
+        'callback_transaction_not_found',
         {
-          checkout_request_id: checkoutRequestId
+          checkout_request_id: checkoutRequestId || null,
+          merchant_request_id: merchantRequestId || null
         },
         callback,
-        'unknown'
+        'not_found'
       );
 
       return callbackAck(
         res,
-        'Unknown transaction acknowledged.'
+        'Callback acknowledged. No matching transaction found.'
       );
     }
 
@@ -656,7 +714,8 @@ exports.callback = async (req, res) => {
         transaction.order_id,
         'duplicate_success_callback',
         {
-          checkout_request_id: checkoutRequestId
+          checkout_request_id: checkoutRequestId || null,
+          merchant_request_id: merchantRequestId || null
         },
         callback,
         'duplicate'
@@ -668,23 +727,20 @@ exports.callback = async (req, res) => {
       );
     }
 
-    const resultCode = callback.ResultCode;
-
     transaction.callback_payload = callback;
-    transaction.result_code = resultCode;
+    transaction.result_code = callback.ResultCode;
     transaction.result_description =
       callback.ResultDesc || '';
 
-    if (!isSuccessResultCode(resultCode)) {
+    if (!isSuccessResultCode(callback.ResultCode)) {
       transaction.status = 'failed';
 
       await transaction.save();
 
-      const activeTransaction = await findActiveTransaction(
-        transaction.order_id
-      );
+      const anotherActiveTransaction =
+        await findActiveTransaction(transaction.order_id);
 
-      if (!activeTransaction) {
+      if (!anotherActiveTransaction) {
         await Order.updateOne(
           {
             _id: transaction.order_id,
@@ -703,7 +759,8 @@ exports.callback = async (req, res) => {
         transaction.order_id,
         'stk_callback_failed',
         {
-          checkout_request_id: checkoutRequestId
+          checkout_request_id: checkoutRequestId || null,
+          merchant_request_id: merchantRequestId || null
         },
         callback,
         'failed'
@@ -720,24 +777,14 @@ exports.callback = async (req, res) => {
     const validation = validateCallbackMetadata(metadata);
 
     if (!validation.valid) {
-
-      transaction.status = 'pending';
-      transaction.result_description =
-        `Successful callback requires review: ${validation.reason}`;
-
-      await transaction.save();
-
-      await logPayment(
-        transaction.order_id,
+      await flagTransactionForReview(
+        transaction,
+        `Successful callback requires review: ${validation.reason}`,
         'callback_metadata_requires_review',
-        {
-          checkout_request_id: checkoutRequestId
-        },
         {
           callback,
           reason: validation.reason
-        },
-        'review_required'
+        }
       );
 
       return callbackAck(
@@ -756,27 +803,18 @@ exports.callback = async (req, res) => {
       amount !== Number(transaction.amount_kes) ||
       phone !== normalizePhone(transaction.phone)
     ) {
-      transaction.status = 'pending';
-      transaction.result_description =
-        'Successful callback amount or phone does not match the original transaction. Manual reconciliation required.';
-
-      await transaction.save();
-
-      await logPayment(
-        transaction.order_id,
+      await flagTransactionForReview(
+        transaction,
+        'Successful callback amount or phone does not match the original transaction. Manual reconciliation required.',
         'callback_mismatch_requires_review',
         {
-          checkout_request_id: checkoutRequestId,
-          expected_amount: transaction.amount_kes,
-          expected_phone: transaction.phone
-        },
-        {
           receipt,
+          expected_amount: transaction.amount_kes,
           received_amount: amount,
+          expected_phone: transaction.phone,
           received_phone: phone,
           callback
-        },
-        'review_required'
+        }
       );
 
       return callbackAck(
@@ -789,28 +827,21 @@ exports.callback = async (req, res) => {
       _id: {
         $ne: transaction._id
       },
+      provider: PROVIDER,
       mpesa_receipt: receipt
     }).select('_id order_id status');
 
     if (existingReceipt) {
-      transaction.status = 'pending';
-      transaction.result_description =
-        'M-Pesa receipt is already associated with another transaction. Manual reconciliation required.';
-
-      await transaction.save();
-
-      await logPayment(
-        transaction.order_id,
+      await flagTransactionForReview(
+        transaction,
+        'M-Pesa receipt is already associated with another transaction. Manual reconciliation required.',
         'duplicate_receipt_requires_review',
-        {
-          checkout_request_id: checkoutRequestId
-        },
         {
           receipt,
           existing_transaction_id: String(existingReceipt._id),
-          existing_order_id: String(existingReceipt.order_id)
-        },
-        'review_required'
+          existing_order_id: String(existingReceipt.order_id),
+          callback
+        }
       );
 
       return callbackAck(
@@ -822,24 +853,16 @@ exports.callback = async (req, res) => {
     const order = await Order.findById(transaction.order_id);
 
     if (!order) {
-      transaction.status = 'pending';
-      transaction.result_description =
-        'Successful M-Pesa payment received for an order that could not be found. Manual reconciliation required.';
-
-      await transaction.save();
-
-      await logPayment(
-        transaction.order_id,
+      await flagTransactionForReview(
+        transaction,
+        'Successful M-Pesa payment received for an order that could not be found. Manual reconciliation required.',
         'payment_order_missing',
-        {
-          checkout_request_id: checkoutRequestId
-        },
         {
           receipt,
           amount,
-          phone
-        },
-        'review_required'
+          phone,
+          callback
+        }
       );
 
       return callbackAck(
@@ -852,25 +875,17 @@ exports.callback = async (req, res) => {
       order.payment_method !== PROVIDER ||
       Number(order.total_kes) !== amount
     ) {
-      transaction.status = 'pending';
-      transaction.result_description =
-        'Successful payment does not match the current order payment configuration. Manual reconciliation required.';
-
-      await transaction.save();
-
-      await logPayment(
-        order._id,
+      await flagTransactionForReview(
+        transaction,
+        'Successful payment does not match the current order payment configuration. Manual reconciliation required.',
         'payment_order_mismatch',
-        {
-          checkout_request_id: checkoutRequestId
-        },
         {
           receipt,
           callback_amount: amount,
           order_amount: order.total_kes,
-          payment_method: order.payment_method
-        },
-        'review_required'
+          payment_method: order.payment_method,
+          callback
+        }
       );
 
       return callbackAck(
@@ -897,7 +912,8 @@ exports.callback = async (req, res) => {
           order._id,
           'payment_already_applied',
           {
-            checkout_request_id: checkoutRequestId
+            checkout_request_id: checkoutRequestId || null,
+            merchant_request_id: merchantRequestId || null
           },
           {
             receipt
@@ -911,24 +927,16 @@ exports.callback = async (req, res) => {
         );
       }
 
-      transaction.status = 'pending';
-      transaction.result_description =
-        'Order is already paid using a different payment reference. Possible duplicate customer charge; reconciliation required.';
-
-      await transaction.save();
-
-      await logPayment(
-        order._id,
+      await flagTransactionForReview(
+        transaction,
+        'Order is already paid using a different payment reference. Possible duplicate customer charge; reconciliation required.',
         'second_successful_payment_requires_review',
-        {
-          checkout_request_id: checkoutRequestId
-        },
         {
           new_receipt: receipt,
           existing_order_receipt: order.mpesa_receipt || null,
-          amount
-        },
-        'review_required'
+          amount,
+          callback
+        }
       );
 
       return callbackAck(
@@ -938,23 +946,15 @@ exports.callback = async (req, res) => {
     }
 
     if (order.order_status === 'cancelled') {
-      transaction.status = 'pending';
-      transaction.result_description =
-        'Payment received for a cancelled order. Refund or manual reconciliation required.';
-
-      await transaction.save();
-
-      await logPayment(
-        order._id,
+      await flagTransactionForReview(
+        transaction,
+        'Payment received for a cancelled order. Refund or manual reconciliation required.',
         'payment_for_cancelled_order',
         {
-          checkout_request_id: checkoutRequestId
-        },
-        {
           receipt,
-          amount
-        },
-        'review_required'
+          amount,
+          callback
+        }
       );
 
       return callbackAck(
@@ -969,10 +969,13 @@ exports.callback = async (req, res) => {
       );
     }
 
+    const paymentReference =
+      checkoutRequestId || merchantRequestId;
+
     try {
       await orderController.markPaid(order._id, {
         mpesa_receipt: receipt,
-        payment_reference: checkoutRequestId,
+        payment_reference: paymentReference,
         payment_method: PROVIDER
       });
     } catch (paymentError) {
@@ -997,7 +1000,8 @@ exports.callback = async (req, res) => {
           order._id,
           'payment_applied_post_processing_error',
           {
-            checkout_request_id: checkoutRequestId
+            checkout_request_id: checkoutRequestId || null,
+            merchant_request_id: merchantRequestId || null
           },
           {
             receipt,
@@ -1030,8 +1034,11 @@ exports.callback = async (req, res) => {
     transaction.status = 'success';
     transaction.mpesa_receipt = receipt;
     transaction.completed_at = new Date();
+
     transaction.result_description =
-      callback.ResultDesc || 'Payment completed successfully.';
+      callback.ResultDesc ||
+      'Payment completed successfully.';
+
     transaction.callback_payload = callback;
 
     await transaction.save();
@@ -1040,7 +1047,8 @@ exports.callback = async (req, res) => {
       order._id,
       'payment_success',
       {
-        checkout_request_id: checkoutRequestId,
+        checkout_request_id: checkoutRequestId || null,
+        merchant_request_id: merchantRequestId || null,
         transaction_id: String(transaction._id)
       },
       {
@@ -1060,10 +1068,11 @@ exports.callback = async (req, res) => {
 
     if (transaction) {
       try {
-
         transaction.status = 'pending';
+
         transaction.result_description =
           'Callback processing failed. Manual reconciliation required.';
+
         transaction.callback_payload =
           callback || transaction.callback_payload;
 
@@ -1073,7 +1082,8 @@ exports.callback = async (req, res) => {
           transaction.order_id,
           'callback_processing_error',
           {
-            checkout_request_id: checkoutRequestId,
+            checkout_request_id: checkoutRequestId || null,
+            merchant_request_id: merchantRequestId || null,
             transaction_id: String(transaction._id)
           },
           {
@@ -1093,7 +1103,8 @@ exports.callback = async (req, res) => {
         null,
         'callback_processing_error',
         {
-          checkout_request_id: checkoutRequestId
+          checkout_request_id: checkoutRequestId || null,
+          merchant_request_id: merchantRequestId || null
         },
         {
           message: error.message || null,

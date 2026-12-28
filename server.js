@@ -571,11 +571,9 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.use('/api', require('./routes'));
-
 app.use(
-  '/api/receipt-emails',
-  require('./routes/receiptEmailRoutes')
+  '/kcb',
+  require('./routes/kcbCallbackRoutes')
 );
 
 app.use(
@@ -584,10 +582,13 @@ app.use(
   require('./routes/kcbPaymentRoutes')
 );
 
+app.use('/api', require('./routes'));
+
 app.use(
-  '/api/payments/kcb',
-  require('./routes/kcbCallbackRoutes')
+  '/api/receipt-emails',
+  require('./routes/receiptEmailRoutes')
 );
+
 
 let settingsCache = {
   value: null,

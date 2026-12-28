@@ -231,7 +231,6 @@ async function getAccessToken({
   }
 }
 
-// Normalize Kenyan mobile phone numbers.
 function normalizePhone(phone) {
   let value = String(phone || '')
     .trim()
@@ -263,7 +262,6 @@ function normalizePhone(phone) {
   return value;
 }
 
-// KCB accepts positive whole-KES amounts.
 function normalizeAmount(amount) {
   const value = Number(amount);
 
@@ -281,7 +279,6 @@ function normalizeAmount(amount) {
   return value;
 }
 
-// Construct KCB's documented STK Push payload.
 function buildStkPayload({
   phoneNumber,
   amount,
@@ -320,8 +317,6 @@ function buildStkPayload({
     ).slice(0, 30)
   };
 
-  // These fields are optional in the KCB specification.
-  // Only send them when KCB has confirmed their values.
   const orgShortCode = optionalEnv('KCB_ORG_SHORT_CODE');
   const orgPassKey = optionalEnv('KCB_ORG_PASSKEY');
 
@@ -341,7 +336,6 @@ function buildStkPayload({
   };
 }
 
-// Parse KCB's accepted response.
 function extractStkResponse(data) {
   const response = data?.response || data || {};
   const header = data?.header || {};
@@ -403,7 +397,6 @@ function extractStkResponse(data) {
   };
 }
 
-// Initiate KCB M-PESA Express STK Push.
 async function initiateSTKPush({
   phoneNumber,
   amount,
@@ -453,8 +446,6 @@ async function initiateSTKPush({
     throw error;
   }
 
-  // Refresh an expired access token once.
-  // A 401 response means the request was not authorized.
   if (response.status === 401) {
     cachedToken = null;
     tokenExpiresAt = 0;
@@ -501,7 +492,6 @@ async function initiateSTKPush({
   };
 }
 
-// Clear cached access token when necessary.
 function clearTokenCache() {
   cachedToken = null;
   tokenExpiresAt = 0;
