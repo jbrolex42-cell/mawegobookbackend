@@ -1,8 +1,5 @@
 'use strict';
 
-const TOKEN_URL = process.env.KCB_TOKEN_URL;
-const STK_URL = process.env.KCB_STK_URL;
-
 const REQUEST_TIMEOUT_MS = Number(
   process.env.KCB_REQUEST_TIMEOUT_MS || 20000
 );
@@ -33,27 +30,44 @@ function requiredEnv(name) {
   return String(value).trim();
 }
 
+// Validate URLs individually so we know exactly what is wrong.
+function getHttpsUrl(name) {
+  const value = requiredEnv(name);
+
+  let parsed;
+
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(
+      `${name} is not a valid URL. Check its value in Render.`
+    );
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`${name} must use HTTPS.`);
+  }
+
+  if (!parsed.hostname) {
+    throw new Error(`${name} must contain a hostname.`);
+  }
+
+  return parsed.toString();
+}
+
 function validateConfig() {
   requiredEnv('KCB_CONSUMER_KEY');
   requiredEnv('KCB_CONSUMER_SECRET');
-  requiredEnv('KCB_TOKEN_URL');
-  requiredEnv('KCB_STK_URL');
   requiredEnv('KCB_SHORTCODE');
-  requiredEnv('KCB_CALLBACK_URL');
+
+  getHttpsUrl('KCB_TOKEN_URL');
+  getHttpsUrl('KCB_STK_URL');
+  getHttpsUrl('KCB_CALLBACK_URL');
 
   if (typeof fetch !== 'function') {
     throw new Error(
       'Node.js 18 or later is required for native fetch.'
     );
-  }
-
-  for (const name of ['KCB_TOKEN_URL', 'KCB_STK_URL', 'KCB_CALLBACK_URL']) {
-    const value = requiredEnv(name);
-    const parsed = new URL(value);
-
-    if (parsed.protocol !== 'https:') {
-      throw new Error(`${name} must use HTTPS.`);
-    }
   }
 }
 
@@ -88,9 +102,7 @@ async function fetchWithTimeout(url, options = {}) {
 async function readJson(response) {
   const raw = await response.text();
 
-  if (!raw) {
-    return {};
-  }
+  if (!raw) return {};
 
   try {
     return JSON.parse(raw);
@@ -110,7 +122,7 @@ async function requestAccessToken() {
     .toString('base64');
 
   const response = await fetchWithTimeout(
-    requiredEnv('KCB_TOKEN_URL'),
+    getHttpsUrl('KCB_TOKEN_URL'),
     {
       method: 'POST',
       headers: {
@@ -154,9 +166,7 @@ async function getAccessToken({ forceRefresh = false } = {}) {
     return cachedToken;
   }
 
-  if (tokenPromise) {
-    return tokenPromise;
-  }
+  if (tokenPromise) return tokenPromise;
 
   tokenPromise = requestAccessToken();
 
@@ -172,13 +182,8 @@ function normalizePhone(phone) {
     .trim()
     .replace(/[^\d+]/g, '');
 
-  if (value.startsWith('+')) {
-    value = value.slice(1);
-  }
-
-  if (value.startsWith('00254')) {
-    value = value.slice(2);
-  }
+  if (value.startsWith('+')) value = value.slice(1);
+  if (value.startsWith('00254')) value = value.slice(2);
 
   if (/^0[17]\d{8}$/.test(value)) {
     value = `254${value.slice(1)}`;
@@ -264,7 +269,6 @@ function extractStkResponse(data) {
       : null,
 
     checkoutRequestId: String(checkoutRequestId),
-
     responseCode,
 
     responseDescription:
@@ -299,7 +303,7 @@ async function initiateSTKPush({
     });
   }
 
-  const callbackUrl = requiredEnv('KCB_CALLBACK_URL');
+  const callbackUrl = getHttpsUrl('KCB_CALLBACK_URL');
 
   const payload = {
     phoneNumber: phone,
@@ -317,24 +321,23 @@ async function initiateSTKPush({
 
   let token = await getAccessToken();
 
-  const sendPush = (url, options) =>
-    fetchWithTimeout(url, options).catch((error) => {
-      error.paymentOutcomeUnknown = true;
-      throw error;
-    });
+  const sendPush = (options) =>
+    fetchWithTimeout(getHttpsUrl('KCB_STK_URL'), options).catch(
+      (error) => {
+        error.paymentOutcomeUnknown = true;
+        throw error;
+      }
+    );
 
-  let response = await sendPush(
-    requiredEnv('KCB_STK_URL'),
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json'
-      },
-      body: JSON.stringify(payload)
-    }
-  );
+  let response = await sendPush({
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
 
   if (response.status === 401) {
     cachedToken = null;
@@ -342,18 +345,15 @@ async function initiateSTKPush({
 
     token = await getAccessToken({ forceRefresh: true });
 
-    response = await sendPush(
-      requiredEnv('KCB_STK_URL'),
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json'
-        },
-        body: JSON.stringify(payload)
-      }
-    );
+    response = await sendPush({
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
   }
 
   const data = await readJson(response);
